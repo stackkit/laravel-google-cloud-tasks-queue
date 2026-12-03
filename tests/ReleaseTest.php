@@ -15,6 +15,7 @@ use Illuminate\Queue\Events\JobFailed;
 use PHPUnit\Framework\Attributes\Test;
 use Illuminate\Support\Facades\Artisan;
 use Tests\Support\JobThatWillBeReleased;
+use Illuminate\Queue\Events\JobReleasedAfterException;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksQueue;
 use Stackkit\LaravelGoogleCloudTasksQueue\CouldNotReleaseJob;
@@ -127,6 +128,66 @@ class ReleaseTest extends TestCase
     }
 
     #[Test]
+    public function a_failed_release_after_an_exception_is_not_announced_as_a_release()
+    {
+        // Arrange
+        Event::fake(JobReleasedAfterException::class);
+        $dispatched = $this->dispatch(new FailingJob);
+        $this->api->failing = true;
+
+        // Act
+        $this->handle($dispatched);
+
+        // Assert
+        $this->assertSame(1, DB::table('failed_jobs')->count());
+        Event::assertNotDispatched(JobReleasedAfterException::class);
+    }
+
+    #[Test]
+    public function a_failed_release_after_an_exception_is_not_announced_in_the_cloud_run_job_command()
+    {
+        // Arrange
+        Event::fake(JobReleasedAfterException::class);
+        $this->runInCloudRun($this->dispatch(new FailingJob));
+        $this->api->failing = true;
+
+        // Act
+        Artisan::call('cloud-tasks:work-job');
+
+        // Assert
+        $this->assertSame(1, DB::table('failed_jobs')->count());
+        Event::assertNotDispatched(JobReleasedAfterException::class);
+    }
+
+    #[Test]
+    public function a_working_release_after_an_exception_is_announced()
+    {
+        // Arrange
+        Event::fake(JobReleasedAfterException::class);
+        $dispatched = $this->dispatch(new FailingJob);
+
+        // Act
+        $this->handle($dispatched);
+
+        // Assert
+        Event::assertDispatched(JobReleasedAfterException::class);
+    }
+
+    #[Test]
+    public function a_working_release_after_an_exception_is_announced_in_the_cloud_run_job_command()
+    {
+        // Arrange
+        Event::fake(JobReleasedAfterException::class);
+        $this->runInCloudRun($this->dispatch(new FailingJob));
+
+        // Act
+        Artisan::call('cloud-tasks:work-job');
+
+        // Assert
+        Event::assertDispatched(JobReleasedAfterException::class);
+    }
+
+    #[Test]
     public function a_failing_handler_url_callback_during_release_fails_the_job()
     {
         // Arrange
@@ -150,6 +211,12 @@ class ReleaseTest extends TestCase
             server: ['HTTP_X_CLOUDTASKS_TASKNAME' => (string) str($dispatched->task->getName())->after('/tasks/')],
             content: $dispatched->payload,
         );
+    }
+
+    private function runInCloudRun(Support\DispatchedJob $dispatched): void
+    {
+        putenv('CLOUD_TASKS_PAYLOAD='.base64_encode($dispatched->payload));
+        putenv('CLOUD_TASKS_TASK_NAME=test-task-name');
     }
 
     private function listenForFailedJobs(): ArrayObject
