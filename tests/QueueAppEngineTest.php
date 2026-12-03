@@ -7,6 +7,7 @@ namespace Tests;
 use Tests\Support\SimpleJob;
 use Google\Cloud\Tasks\V2\Task;
 use PHPUnit\Framework\Attributes\Test;
+use Orchestra\Testbench\Attributes\DefineEnvironment;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 
 class QueueAppEngineTest extends TestCase
@@ -65,5 +66,48 @@ class QueueAppEngineTest extends TestCase
                 && $decoded['job'] === 'Illuminate\Queue\CallQueuedHandler@call'
                 && $decoded['data']['command'] === serialize($job);
         });
+    }
+
+    #[Test]
+    #[DefineEnvironment('disableTaskHandler')]
+    public function it_dispatches_when_the_task_handler_is_disabled()
+    {
+        // Arrange
+        CloudTasksApi::fake();
+
+        // Act
+        $this->dispatch(new SimpleJob);
+
+        // Assert
+        CloudTasksApi::assertTaskCreated(function (Task $task): bool {
+            return $task->getAppEngineHttpRequest()->getRelativeUri() === '/handle-task';
+        });
+    }
+
+    #[Test]
+    #[DefineEnvironment('disableTaskHandler')]
+    #[DefineEnvironment('useCustomUri')]
+    public function it_uses_the_configured_uri_when_the_task_handler_is_disabled()
+    {
+        // Arrange
+        CloudTasksApi::fake();
+
+        // Act
+        $this->dispatch(new SimpleJob);
+
+        // Assert
+        CloudTasksApi::assertTaskCreated(function (Task $task): bool {
+            return $task->getAppEngineHttpRequest()->getRelativeUri() === '/custom/handler';
+        });
+    }
+
+    protected function disableTaskHandler($app): void
+    {
+        $app['config']->set('cloud-tasks.disable_task_handler', true);
+    }
+
+    protected function useCustomUri($app): void
+    {
+        $app['config']->set('cloud-tasks.uri', 'custom/handler');
     }
 }

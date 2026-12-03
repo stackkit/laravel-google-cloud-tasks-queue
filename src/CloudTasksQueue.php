@@ -264,14 +264,8 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
         $headers = $this->headers($payload);
 
         if (! empty($this->config['app_engine'])) {
-            $path = \Safe\parse_url(route('cloud-tasks.handle-task'), PHP_URL_PATH);
-
-            if (! is_string($path)) {
-                throw new Exception('Something went wrong parsing the route.');
-            }
-
             $appEngineRequest = new AppEngineHttpRequest;
-            $appEngineRequest->setRelativeUri($path);
+            $appEngineRequest->setRelativeUri($this->appEngineUri());
             $appEngineRequest->setHttpMethod(HttpMethod::POST);
             $appEngineRequest->setBody(json_encode($payload));
             $appEngineRequest->setHeaders($headers);
@@ -340,6 +334,11 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
         }
 
         return $task;
+    }
+
+    private function appEngineUri(): string
+    {
+        return '/'.ltrim(config()->string('cloud-tasks.uri'), '/');
     }
 
     public function pop($queue = null)
