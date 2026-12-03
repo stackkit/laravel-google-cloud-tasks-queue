@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Stackkit\LaravelGoogleCloudTasksQueue;
 
 use Exception;
+use Throwable;
 use Illuminate\Container\Container;
 use Illuminate\Queue\WorkerOptions;
 use Google\Cloud\Tasks\V2\Client\CloudTasksClient;
 use Stackkit\LaravelGoogleCloudTasksQueue\Events\TaskIncoming;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 /**
  * @phpstan-import-type QueueConfig from CloudTasksConnector
@@ -27,17 +29,11 @@ class TaskHandler
 
     public function handle(?string $task = null): void
     {
-        try {
-            $task = IncomingTask::fromJson($task ?: request()->getContent());
-        } catch (Exception $e) {
-            abort(422, $e->getMessage());
-        }
+        $task = $this->incomingTask($task);
 
-        event(new TaskIncoming($task));
+        $this->announce($task);
 
-        if (! CloudTasksApi::exists($task->fullyQualifiedTaskName())) {
-            abort(404);
-        }
+        abort_unless($this->exists($task), 404);
 
         /** @var QueueConfig $config */
         $config = config('queue.connections.'.$task->connection());
@@ -50,6 +46,32 @@ class TaskHandler
         // we never want to return a 5xx status as that will result in duplicate
         // job attempts.
         rescue(fn () => $this->run($task));
+    }
+
+    private function incomingTask(?string $task): IncomingTask
+    {
+        try {
+            return IncomingTask::fromJson($task ?: request()->getContent());
+        } catch (Exception $e) {
+            abort(422, $e->getMessage());
+        }
+    }
+
+    private function announce(IncomingTask $task): void
+    {
+        try {
+            event(new TaskIncoming($task));
+        } catch (HttpExceptionInterface $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    private function exists(IncomingTask $task): bool
+    {
+        return $task->hasValidTaskName()
+            && CloudTasksApi::exists($task->fullyQualifiedTaskName());
     }
 
     private function run(IncomingTask $task): void
