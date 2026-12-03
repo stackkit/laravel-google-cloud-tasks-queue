@@ -101,6 +101,37 @@ class QueueAppEngineTest extends TestCase
         });
     }
 
+    #[Test]
+    public function it_sets_the_configured_dispatch_deadline()
+    {
+        // Arrange
+        CloudTasksApi::fake();
+        $this->setConfigValue('dispatch_deadline', 1800);
+
+        // Act
+        $this->dispatch(new SimpleJob);
+
+        // Assert
+        CloudTasksApi::assertTaskCreated(function (Task $task): bool {
+            return $task->getDispatchDeadline()?->getSeconds() === 1800;
+        });
+    }
+
+    #[Test]
+    public function it_has_no_dispatch_deadline_by_default()
+    {
+        // Arrange
+        CloudTasksApi::fake();
+
+        // Act
+        $this->dispatch(new SimpleJob);
+
+        // Assert
+        CloudTasksApi::assertTaskCreated(function (Task $task): bool {
+            return $task->getDispatchDeadline() === null;
+        });
+    }
+
     protected function disableTaskHandler($app): void
     {
         $app['config']->set('cloud-tasks.disable_task_handler', true);

@@ -312,10 +312,6 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
             $token->setScope('https://www.googleapis.com/auth/cloud-platform');
             $httpRequest->setOAuthToken($token);
             $task->setHttpRequest($httpRequest);
-
-            if (! empty($this->config['dispatch_deadline'])) {
-                $task->setDispatchDeadline((new Duration)->setSeconds($this->config['dispatch_deadline']));
-            }
         } else {
             $httpRequest = new HttpRequest;
             $httpRequest->setUrl($this->getHandler($job));
@@ -327,18 +323,23 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
             $token->setServiceAccountEmail($this->config['service_account_email'] ?? '');
             $httpRequest->setOidcToken($token);
             $task->setHttpRequest($httpRequest);
-
-            if (! empty($this->config['dispatch_deadline'])) {
-                $task->setDispatchDeadline((new Duration)->setSeconds($this->config['dispatch_deadline']));
-            }
         }
 
-        return $task;
+        return $this->withDispatchDeadline($task);
     }
 
     private function appEngineUri(): string
     {
         return '/'.ltrim(config()->string('cloud-tasks.uri'), '/');
+    }
+
+    private function withDispatchDeadline(Task $task): Task
+    {
+        if (empty($this->config['dispatch_deadline'])) {
+            return $task;
+        }
+
+        return $task->setDispatchDeadline((new Duration)->setSeconds($this->config['dispatch_deadline']));
     }
 
     public function pop($queue = null)
