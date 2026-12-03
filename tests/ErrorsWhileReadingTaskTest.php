@@ -20,6 +20,8 @@ use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\Attributes\Test;
 use Illuminate\Support\Facades\Exceptions;
 use PHPUnit\Framework\Attributes\TestWith;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Auth\Access\AuthorizationException;
 use Stackkit\LaravelGoogleCloudTasksQueue\IncomingTask;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 use Stackkit\LaravelGoogleCloudTasksQueue\Events\TaskIncoming;
@@ -162,6 +164,36 @@ class ErrorsWhileReadingTaskTest extends TestCase
 
         // Assert
         $response->assertForbidden();
+        Event::assertNotDispatched(JobOutput::class);
+    }
+
+    #[Test]
+    public function a_task_incoming_listener_can_reject_the_task_with_an_authorization_error(): void
+    {
+        // Arrange
+        $job = $this->dispatch(new SimpleJob);
+        Event::listen(TaskIncoming::class, fn () => throw new AuthorizationException);
+
+        // Act
+        $response = $this->handleTask($job);
+
+        // Assert
+        $response->assertForbidden();
+        Event::assertNotDispatched(JobOutput::class);
+    }
+
+    #[Test]
+    public function a_task_incoming_listener_can_reject_the_task_with_an_authentication_error(): void
+    {
+        // Arrange
+        $job = $this->dispatch(new SimpleJob);
+        Event::listen(TaskIncoming::class, fn () => throw new AuthenticationException);
+
+        // Act
+        $response = $this->handleTask($job);
+
+        // Assert
+        $response->assertUnauthorized();
         Event::assertNotDispatched(JobOutput::class);
     }
 
