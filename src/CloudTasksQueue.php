@@ -207,7 +207,7 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
         /** @var JobShape $payload */
         $task = tap(new Task)->setName($this->taskName($queue, $payload['displayName']));
 
-        $payload = $this->enrichPayloadWithAttempts($payload);
+        $payload = $this->enrichPayloadWithInternals($payload, $queue);
 
         $this->addPayloadToTask($payload, $task, $job);
 
@@ -243,10 +243,12 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
      * @param  JobShape  $payload
      * @return JobShape
      */
-    private function enrichPayloadWithAttempts(array $payload): array
+    private function enrichPayloadWithInternals(array $payload, string $queue): array
     {
         $payload['internal'] = [
             'attempts' => $payload['internal']['attempts'] ?? 0,
+            'queue' => $queue,
+            'connection' => $this->getConnectionName(),
         ];
 
         return $payload;
