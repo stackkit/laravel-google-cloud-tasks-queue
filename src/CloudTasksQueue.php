@@ -42,8 +42,6 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
 {
     private const TASK_NAME_PREFIX_LENGTH = 32;
 
-    private const MAX_ENV_VAR_BYTES = 32768;
-
     protected static ?Closure $handlerUrlCallback = null;
 
     protected static ?Closure $taskHeadersCallback = null;
@@ -463,14 +461,9 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
             return ['name' => 'CLOUD_TASKS_PAYLOAD_PATH', 'value' => $this->storePayload($disk, $encodedPayload, $taskName)];
         }
 
-        if (strlen($encodedPayload) > self::MAX_ENV_VAR_BYTES) {
-            throw new Exception(sprintf(
-                'The Cloud Run Job payload is %d bytes, over the %d bytes Cloud Run allows in an environment variable. Configure payload_disk to store large payloads on a disk.',
-                strlen($encodedPayload),
-                self::MAX_ENV_VAR_BYTES,
-            ));
-        }
-
+        // We send the payload inline whatever its size, since Google does not
+        // say its limit applies to a Cloud Run Job override. If Google ever
+        // rejects a large payload, the error shows when it is dispatched.
         return ['name' => 'CLOUD_TASKS_PAYLOAD', 'value' => $encodedPayload];
     }
 

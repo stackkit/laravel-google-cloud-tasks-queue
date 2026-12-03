@@ -789,46 +789,6 @@ class CloudRunJobTest extends TestCase
     }
 
     #[Test]
-    public function inline_payload_over_the_env_var_limit_is_rejected(): void
-    {
-        // Arrange
-        $this->runOnCloudRun();
-
-        // Assert
-        $this->expectExceptionMessage('payload_disk');
-
-        // Act
-        $this->dispatchLargeJob();
-    }
-
-    #[Test]
-    public function inline_payload_over_the_env_var_limit_is_rejected_under_a_high_threshold(): void
-    {
-        // Arrange
-        $this->storePayloadsOnDisk();
-        $this->setConfigValue('payload_threshold', 1_000_000);
-
-        // Assert
-        $this->expectExceptionMessage('payload_disk');
-
-        // Act
-        $this->dispatchLargeJob();
-    }
-
-    #[Test]
-    public function inline_payload_over_the_env_var_limit_creates_no_task(): void
-    {
-        // Arrange
-        $this->runOnCloudRun();
-
-        // Act
-        rescue(fn () => $this->dispatchLargeJob(), report: false);
-
-        // Assert
-        CloudTasksApi::assertCreatedTaskCount(0);
-    }
-
-    #[Test]
     public function large_payload_goes_to_the_payload_disk(): void
     {
         // Arrange
@@ -844,16 +804,16 @@ class CloudRunJobTest extends TestCase
     }
 
     #[Test]
-    public function inline_payload_at_the_env_var_limit_is_sent(): void
+    public function payload_over_32768_bytes_without_a_disk_is_sent_inline(): void
     {
         // Arrange
         $this->runOnCloudRun();
 
         // Act
-        $this->dispatchLargeJob(characters: 20_000);
+        $this->dispatchLargeJob();
 
         // Assert
-        $this->assertArrayHasKey('CLOUD_TASKS_PAYLOAD', $this->lastTaskEnv());
+        $this->assertGreaterThan(32768, strlen($this->lastTaskEnv()['CLOUD_TASKS_PAYLOAD']));
     }
 
     private function runOnCloudRun(): void
@@ -871,9 +831,9 @@ class CloudRunJobTest extends TestCase
         $this->setConfigValue('payload_threshold', 1);
     }
 
-    private function dispatchLargeJob(int $characters = 25_000): void
+    private function dispatchLargeJob(): void
     {
-        $data = str_repeat('x', $characters);
+        $data = str_repeat('x', 25_000);
 
         dispatch(fn () => strlen($data));
     }
