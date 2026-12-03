@@ -64,7 +64,7 @@ class TaskHandler
             queue: $task->queue(),
         );
 
-        $job->setAttempts($job->attempts() + 1);
+        $job->setAttempts($job->attempts() + 1 + $this->cloudTasksRetries());
 
         /** @var Worker $worker */
         $worker = app('cloud-tasks.worker');
@@ -74,6 +74,12 @@ class TaskHandler
             job: $job,
             options: CloudTasksQueue::getWorkerOptionsCallback() ? (CloudTasksQueue::getWorkerOptionsCallback())($task) : $this->getWorkerOptions()
         );
+    }
+
+    private function cloudTasksRetries(): int
+    {
+        return (int) (request()->header('X-CloudTasks-TaskRetryCount')
+            ?? request()->header('X-AppEngine-TaskRetryCount'));
     }
 
     public function getWorkerOptions(): WorkerOptions
