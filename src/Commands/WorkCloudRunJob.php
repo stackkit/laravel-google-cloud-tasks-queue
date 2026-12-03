@@ -95,7 +95,7 @@ class WorkCloudRunJob extends Command
             queue: $task->queue(),
         );
 
-        $job->setAttempts($job->attempts() + 1);
+        $job->setAttempts($job->attempts() + 1 + $this->cloudRunRetries());
 
         /** @var Worker $worker */
         $worker = app('cloud-tasks.worker');
@@ -110,6 +110,8 @@ class WorkCloudRunJob extends Command
                 ? (CloudTasksQueue::getWorkerOptionsCallback())($task)
                 : $this->getWorkerOptions($config)
         ));
+
+        $this->forgetPayloadFile();
 
         $this->info('Job processed.');
 
@@ -166,12 +168,25 @@ class WorkCloudRunJob extends Command
             return null;
         }
 
-        $payload = Storage::disk($disk)->get($path);
+        return Storage::disk($disk)->get($path);
+    }
 
-        // Clean up the file after reading
+    private function forgetPayloadFile(): void
+    {
+        $payloadPath = $this->getEnvValue('CLOUD_TASKS_PAYLOAD_PATH');
+
+        if ($payloadPath === null) {
+            return;
+        }
+
+        [$disk, $path] = explode(':', $payloadPath, 2);
+
         Storage::disk($disk)->delete($path);
+    }
 
-        return $payload;
+    private function cloudRunRetries(): int
+    {
+        return (int) $this->getEnvValue('CLOUD_RUN_TASK_ATTEMPT');
     }
 
     /**

@@ -6,6 +6,7 @@ namespace Stackkit\LaravelGoogleCloudTasksQueue;
 
 use Closure;
 use Exception;
+use Throwable;
 use Illuminate\Support\Str;
 use Google\Protobuf\Duration;
 
@@ -40,6 +41,8 @@ use Stackkit\LaravelGoogleCloudTasksQueue\Events\TaskCreated;
 class CloudTasksQueue extends LaravelQueue implements QueueContract
 {
     private const TASK_NAME_PREFIX_LENGTH = 32;
+
+    private const MAX_ENV_VAR_BYTES = 32768;
 
     protected static ?Closure $handlerUrlCallback = null;
 
@@ -219,7 +222,7 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
         }
 
         $queueName = $this->client->queueName($this->config['project'], $this->config['location'], $queue);
-        CloudTasksApi::createTask($queueName, $task);
+        $this->createTask($queueName, $task);
 
         event(new TaskCreated($queue, $task));
 
@@ -443,31 +446,79 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
      */
     private function getCloudRunJobEnvVars(string $encodedPayload, string $taskName): array
     {
-        $disk = $this->config['payload_disk'] ?? null;
-        $threshold = $this->config['payload_threshold'] ?? 10240; // 10KB default
-
-        $envVars = [
+        return [
             ['name' => 'CLOUD_TASKS_TASK_NAME', 'value' => $taskName],
+            $this->payloadEnvVar($encodedPayload, $taskName),
         ];
+    }
 
-        // If no disk configured or payload is below threshold, pass payload directly
-        if ($disk === null || strlen($encodedPayload) <= $threshold) {
-            $envVars[] = ['name' => 'CLOUD_TASKS_PAYLOAD', 'value' => $encodedPayload];
+    /**
+     * @return array{name: string, value: string}
+     */
+    private function payloadEnvVar(string $encodedPayload, string $taskName): array
+    {
+        $disk = $this->config['payload_disk'] ?? null;
 
-            return $envVars;
+        if ($disk !== null && strlen($encodedPayload) > ($this->config['payload_threshold'] ?? 10240)) {
+            return ['name' => 'CLOUD_TASKS_PAYLOAD_PATH', 'value' => $this->storePayload($disk, $encodedPayload, $taskName)];
         }
 
-        // Store payload in configured disk and pass path instead
+        if (strlen($encodedPayload) > self::MAX_ENV_VAR_BYTES) {
+            throw new Exception(sprintf(
+                'The Cloud Run Job payload is %d bytes, over the %d bytes Cloud Run allows in an environment variable. Configure payload_disk to store large payloads on a disk.',
+                strlen($encodedPayload),
+                self::MAX_ENV_VAR_BYTES,
+            ));
+        }
+
+        return ['name' => 'CLOUD_TASKS_PAYLOAD', 'value' => $encodedPayload];
+    }
+
+    private function storePayload(string $disk, string $encodedPayload, string $taskName): string
+    {
         $prefix = $this->config['payload_prefix'] ?? 'cloud-tasks-payloads';
-        $timestamp = now()->format('Y-m-d_H:i:s.v');
-        $path = sprintf('%s/%s_%s.json', $prefix, $timestamp, $taskName);
+        $path = sprintf('%s/%s_%s.json', $prefix, now()->format('Y-m-d_H:i:s.v'), $taskName);
 
         Storage::disk($disk)->put($path, $encodedPayload);
 
-        // Set the path env var for large payloads
-        $envVars[] = ['name' => 'CLOUD_TASKS_PAYLOAD_PATH', 'value' => $disk.':'.$path];
+        return $disk.':'.$path;
+    }
 
-        return $envVars;
+    private function createTask(string $queueName, Task $task): void
+    {
+        try {
+            CloudTasksApi::createTask($queueName, $task);
+        } catch (Throwable $e) {
+            $this->forgetPayloadFileOf($task);
+
+            throw $e;
+        }
+    }
+
+    private function forgetPayloadFileOf(Task $task): void
+    {
+        $location = $this->payloadLocationOf($task);
+
+        if ($location === null) {
+            return;
+        }
+
+        [$disk, $path] = explode(':', $location, 2);
+
+        Storage::disk($disk)->delete($path);
+    }
+
+    private function payloadLocationOf(Task $task): ?string
+    {
+        if (empty($this->config['cloud_run_job'])) {
+            return null;
+        }
+
+        /** @var array{overrides: array{containerOverrides: array<int, array{env: array<int, array{name: string, value: string}>}>}} $body */
+        $body = json_decode($task->getHttpRequest()?->getBody() ?? '', true);
+
+        return collect($body['overrides']['containerOverrides'][0]['env'])
+            ->firstWhere('name', 'CLOUD_TASKS_PAYLOAD_PATH')['value'] ?? null;
     }
 
     public function pause(string $queue): void

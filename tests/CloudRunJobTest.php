@@ -10,14 +10,19 @@ use Tests\Support\SimpleJob;
 use Tests\Support\FailingJob;
 use Google\Cloud\Tasks\V2\Task;
 use Tests\Support\EncryptedJob;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Queue\WorkerOptions;
 use Google\Cloud\Tasks\V2\HttpMethod;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\Attributes\Test;
 use Illuminate\Support\Facades\Storage;
+use Tests\Support\JobThatWillBeReleased;
+use Illuminate\Queue\Events\JobProcessing;
 use Stackkit\LaravelGoogleCloudTasksQueue\IncomingTask;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksQueue;
+use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApiFake;
 
 class CloudRunJobTest extends TestCase
 {
@@ -40,6 +45,7 @@ class CloudRunJobTest extends TestCase
         putenv('CLOUD_TASKS_PAYLOAD');
         putenv('CLOUD_TASKS_TASK_NAME');
         putenv('CLOUD_TASKS_PAYLOAD_PATH');
+        putenv('CLOUD_RUN_TASK_ATTEMPT');
     }
 
     /**
@@ -526,5 +532,349 @@ class CloudRunJobTest extends TestCase
 
         // Act & Assert
         $this->artisan('cloud-tasks:work-job')->assertFailed();
+    }
+
+    #[Test]
+    public function payload_file_stays_while_the_job_runs(): void
+    {
+        // Arrange
+        $this->storePayloadsOnDisk();
+        $this->dispatch(new SimpleJob);
+        $filesWhileRunning = null;
+        Event::listen(JobProcessing::class, function () use (&$filesWhileRunning) {
+            $filesWhileRunning = $this->payloadFiles();
+        });
+
+        // Act
+        $this->runLastTask();
+
+        // Assert
+        $this->assertCount(1, $filesWhileRunning);
+    }
+
+    #[Test]
+    public function payload_file_is_deleted_after_the_job_succeeds(): void
+    {
+        // Arrange
+        Event::fake(JobOutput::class);
+        $this->storePayloadsOnDisk();
+        $this->dispatch(new SimpleJob);
+
+        // Act
+        $this->runLastTask();
+
+        // Assert
+        Event::assertDispatched(fn (JobOutput $event) => $event->output === 'SimpleJob:success');
+        $this->assertSame([], $this->payloadFiles());
+    }
+
+    #[Test]
+    public function payload_file_is_deleted_after_the_job_failed(): void
+    {
+        // Arrange
+        Event::fake(JobOutput::class);
+        $this->storePayloadsOnDisk();
+        $this->dispatch(new FailingJob);
+
+        // Act
+        $this->runLastTask(retry: 3);
+
+        // Assert
+        Event::assertDispatched(fn (JobOutput $event) => $event->output === 'FailingJob:failed');
+        $this->assertSame([], $this->payloadFiles());
+    }
+
+    #[Test]
+    public function payload_file_of_a_released_job_is_replaced_by_the_new_one(): void
+    {
+        // Arrange
+        $this->storePayloadsOnDisk();
+        $this->dispatch(new JobThatWillBeReleased);
+        $firstFile = $this->payloadFiles();
+
+        // Act
+        $this->runLastTask();
+
+        // Assert
+        $this->assertCount(1, $this->payloadFiles());
+        $this->assertNotEquals($firstFile, $this->payloadFiles());
+        $this->assertSame($this->payloadFiles()[0], str($this->lastTaskEnv()['CLOUD_TASKS_PAYLOAD_PATH'])->after(':')->toString());
+    }
+
+    #[Test]
+    public function payload_file_is_deleted_when_creating_the_task_fails_on_dispatch(): void
+    {
+        // Arrange
+        $this->storePayloadsOnDisk();
+        $this->failCreatingTasksAfter(0);
+
+        // Act
+        rescue(fn () => Queue::push(new SimpleJob), report: false);
+
+        // Assert
+        $this->assertSame([], $this->payloadFiles());
+    }
+
+    #[Test]
+    public function payload_file_is_deleted_when_creating_the_task_fails_on_delayed_dispatch(): void
+    {
+        // Arrange
+        $this->storePayloadsOnDisk();
+        $this->failCreatingTasksAfter(0);
+
+        // Act
+        rescue(fn () => Queue::later(60, new SimpleJob), report: false);
+
+        // Assert
+        $this->assertSame([], $this->payloadFiles());
+    }
+
+    #[Test]
+    public function payload_file_is_deleted_when_creating_the_task_fails_on_release(): void
+    {
+        // Arrange
+        $this->storePayloadsOnDisk();
+        $this->failCreatingTasksAfter(1);
+        $this->dispatch(new JobThatWillBeReleased);
+
+        // Act
+        $this->runLastTask();
+
+        // Assert
+        $this->assertSame([], $this->payloadFiles());
+    }
+
+    #[Test]
+    public function the_exception_of_creating_the_task_reaches_the_dispatcher(): void
+    {
+        // Arrange
+        $this->storePayloadsOnDisk();
+        $this->failCreatingTasksAfter(0);
+
+        // Assert
+        $this->expectExceptionMessage('createTask failed');
+
+        // Act
+        dispatch(new SimpleJob);
+    }
+
+    #[Test]
+    public function a_cloud_run_retry_counts_as_an_attempt(): void
+    {
+        // Arrange
+        $this->runOnCloudRun();
+        $this->dispatch(new FailingJob);
+        $attempts = null;
+        Event::listen(JobProcessing::class, function (JobProcessing $event) use (&$attempts) {
+            $attempts = $event->job->attempts();
+        });
+
+        // Act
+        $this->runLastTask(retry: 1);
+
+        // Assert
+        $this->assertSame(2, $attempts);
+        $this->assertSame(2, $this->lastTaskPayload()['internal']['attempts']);
+    }
+
+    #[Test]
+    public function a_cloud_run_retry_after_a_released_attempt_adds_up(): void
+    {
+        // Arrange
+        $this->runOnCloudRun();
+        $this->dispatch(new FailingJob);
+        $this->runLastTask();
+        $attempts = null;
+        Event::listen(JobProcessing::class, function (JobProcessing $event) use (&$attempts) {
+            $attempts = $event->job->attempts();
+        });
+
+        // Act
+        $this->runLastTask(retry: 1);
+
+        // Assert
+        $this->assertSame(3, $attempts);
+    }
+
+    #[Test]
+    public function a_cloud_run_retry_past_the_max_tries_fails_the_job(): void
+    {
+        // Arrange
+        Event::fake(JobOutput::class);
+        $this->runOnCloudRun();
+        $this->dispatch(new FailingJob);
+
+        // Act
+        $this->runLastTask(retry: 3);
+
+        // Assert
+        Event::assertNotDispatched(fn (JobOutput $event) => $event->output === 'FailingJob:running');
+        Event::assertDispatched(fn (JobOutput $event) => $event->output === 'FailingJob:failed');
+        $this->assertSame(1, DB::table('failed_jobs')->count());
+        $this->assertCount(1, $this->createdTasks);
+    }
+
+    #[Test]
+    public function the_first_cloud_run_attempt_runs_the_job(): void
+    {
+        // Arrange
+        Event::fake(JobOutput::class);
+        $this->runOnCloudRun();
+        $this->dispatch(new SimpleJob);
+
+        // Act
+        $this->runLastTask(retry: 0);
+
+        // Assert
+        Event::assertDispatched(fn (JobOutput $event) => $event->output === 'SimpleJob:success');
+    }
+
+    #[Test]
+    public function inline_payload_over_the_env_var_limit_is_rejected(): void
+    {
+        // Arrange
+        $this->runOnCloudRun();
+
+        // Assert
+        $this->expectExceptionMessage('payload_disk');
+
+        // Act
+        $this->dispatchLargeJob();
+    }
+
+    #[Test]
+    public function inline_payload_over_the_env_var_limit_is_rejected_under_a_high_threshold(): void
+    {
+        // Arrange
+        $this->storePayloadsOnDisk();
+        $this->setConfigValue('payload_threshold', 1_000_000);
+
+        // Assert
+        $this->expectExceptionMessage('payload_disk');
+
+        // Act
+        $this->dispatchLargeJob();
+    }
+
+    #[Test]
+    public function inline_payload_over_the_env_var_limit_creates_no_task(): void
+    {
+        // Arrange
+        $this->runOnCloudRun();
+
+        // Act
+        rescue(fn () => $this->dispatchLargeJob(), report: false);
+
+        // Assert
+        CloudTasksApi::assertCreatedTaskCount(0);
+    }
+
+    #[Test]
+    public function large_payload_goes_to_the_payload_disk(): void
+    {
+        // Arrange
+        $this->storePayloadsOnDisk();
+        $this->setConfigValue('payload_threshold', 10240);
+
+        // Act
+        $this->dispatchLargeJob();
+
+        // Assert
+        $this->assertCount(1, $this->payloadFiles());
+        $this->assertArrayHasKey('CLOUD_TASKS_PAYLOAD_PATH', $this->lastTaskEnv());
+    }
+
+    #[Test]
+    public function inline_payload_at_the_env_var_limit_is_sent(): void
+    {
+        // Arrange
+        $this->runOnCloudRun();
+
+        // Act
+        $this->dispatchLargeJob(characters: 20_000);
+
+        // Assert
+        $this->assertArrayHasKey('CLOUD_TASKS_PAYLOAD', $this->lastTaskEnv());
+    }
+
+    private function runOnCloudRun(): void
+    {
+        $this->setConfigValue('cloud_run_job', true);
+        $this->setConfigValue('cloud_run_job_name', 'my-worker-job');
+    }
+
+    private function storePayloadsOnDisk(): void
+    {
+        $this->runOnCloudRun();
+        Storage::fake('local');
+        $this->setConfigValue('payload_disk', 'local');
+        $this->setConfigValue('payload_prefix', 'payloads');
+        $this->setConfigValue('payload_threshold', 1);
+    }
+
+    private function dispatchLargeJob(int $characters = 25_000): void
+    {
+        $data = str_repeat('x', $characters);
+
+        dispatch(fn () => strlen($data));
+    }
+
+    private function failCreatingTasksAfter(int $calls): void
+    {
+        CloudTasksApi::swap(new class($calls) extends CloudTasksApiFake
+        {
+            public function __construct(private int $calls) {}
+
+            #[Override]
+            public function createTask(string $queueName, Task $task): Task
+            {
+                if ($this->calls-- <= 0) {
+                    throw new \RuntimeException('createTask failed');
+                }
+
+                return parent::createTask($queueName, $task);
+            }
+        });
+    }
+
+    private function runLastTask(int $retry = 0): void
+    {
+        $this->setEnvVarsOf($this->lastTaskEnv());
+        putenv('CLOUD_RUN_TASK_ATTEMPT='.$retry);
+
+        $this->artisan('cloud-tasks:work-job')->run();
+    }
+
+    /**
+     * @param  array<string, string>  $env
+     */
+    private function setEnvVarsOf(array $env): void
+    {
+        putenv('CLOUD_TASKS_PAYLOAD');
+        putenv('CLOUD_TASKS_PAYLOAD_PATH');
+
+        foreach ($env as $name => $value) {
+            putenv($name.'='.$value);
+        }
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function lastTaskEnv(): array
+    {
+        $body = json_decode(end($this->createdTasks)->getHttpRequest()->getBody(), true);
+
+        return collect($body['overrides']['containerOverrides'][0]['env'])->pluck('value', 'name')->all();
+    }
+
+    private function lastTaskPayload(): array
+    {
+        return json_decode(base64_decode($this->lastTaskEnv()['CLOUD_TASKS_PAYLOAD']), true);
+    }
+
+    private function payloadFiles(): array
+    {
+        return Storage::disk('local')->files('payloads');
     }
 }
