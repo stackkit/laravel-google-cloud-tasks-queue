@@ -26,6 +26,9 @@ class IncomingTask
 {
     private ?string $connection = null;
 
+    /** @var list<string> */
+    private array $reported = [];
+
     /**
      * @param  JobShape  $task
      */
@@ -68,6 +71,15 @@ class IncomingTask
         if (is_array(config('queue.connections.'.$connection))) {
             return $connection;
         }
+
+        // The payload and the command usually name the very same connection.
+        // We keep each name we have reported, so one name is reported once
+        // per task, while two different names are each still reported.
+        if (in_array($connection, $this->reported, true)) {
+            return null;
+        }
+
+        $this->reported[] = $connection;
 
         report(new ConnectionNotConfigured($connection));
 

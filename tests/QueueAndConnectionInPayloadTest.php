@@ -304,6 +304,22 @@ class QueueAndConnectionInPayloadTest extends TestCase
     }
 
     #[Test]
+    public function the_same_unknown_connection_in_payload_and_command_is_reported_once(): void
+    {
+        // Arrange
+        Exceptions::fake();
+        dispatch((new SimpleJob)->onConnection('my-other-cloudtasks-connection'));
+        $this->renameConnection('my-other-cloudtasks-connection', to: 'handler');
+
+        // Act
+        $response = $this->handle($this->lastTask());
+
+        // Assert
+        $response->assertOk();
+        $this->assertReportedOnce('my-other-cloudtasks-connection');
+    }
+
+    #[Test]
     public function a_cloud_run_job_pushed_to_its_connection_is_released_to_cloud_run(): void
     {
         // Arrange
