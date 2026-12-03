@@ -21,6 +21,7 @@ use Tests\Support\FailingJobWithNoMaxTries;
 use Tests\Support\FailingJobWithRetryUntil;
 use Tests\Support\FailingJobWithMaxExceptions;
 use Tests\Support\FailingJobWithUnlimitedTries;
+use Tests\Support\TimingOutJobWithMaxExceptions;
 use Tests\Support\FailingListenerWithMaxExceptions;
 use Illuminate\Queue\Events\JobReleasedAfterException;
 use Tests\Support\FailingJobWithMaxTriesAndRetryUntil;
@@ -266,6 +267,39 @@ class TaskHandlerTest extends TestCase
 
         // Assert
         Event::assertDispatched(JobOutput::class, 4);
+        $this->assertDatabaseCount('failed_jobs', 1);
+    }
+
+    #[Test]
+    public function timeouts_count_as_exceptions()
+    {
+        // Arrange
+        $job = $this->dispatch(new TimingOutJobWithMaxExceptions);
+
+        // Act
+        $job = $job->runAndGetReleasedJob();
+        $this->assertDatabaseCount('failed_jobs', 0);
+        $job->run();
+
+        // Assert
+        $this->assertDatabaseCount('failed_jobs', 1);
+    }
+
+    #[Test]
+    public function old_payloads_without_an_exception_count_start_at_zero()
+    {
+        // Arrange
+        $job = $this->dispatch(new FailingJobWithMaxExceptions);
+        $payload = json_decode($job->payload, true);
+        unset($payload['internal']['exceptions']);
+        $job = new DispatchedJob(json_encode($payload), $job->task, $this);
+
+        // Act
+        $job = $job->runAndGetReleasedJob()->runAndGetReleasedJob();
+        $this->assertDatabaseCount('failed_jobs', 0);
+        $job->run();
+
+        // Assert
         $this->assertDatabaseCount('failed_jobs', 1);
     }
 
