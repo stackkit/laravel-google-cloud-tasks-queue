@@ -18,10 +18,12 @@ use Illuminate\Testing\TestResponse;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\Attributes\Test;
+use Illuminate\Support\Facades\Exceptions;
 use Tests\Support\ListenerOnOtherConnection;
 use Tests\Support\DelayedListenerOnHighQueue;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksQueue;
+use Stackkit\LaravelGoogleCloudTasksQueue\ConnectionNotConfigured;
 
 class QueueAndConnectionInPayloadTest extends TestCase
 {
@@ -267,6 +269,41 @@ class QueueAndConnectionInPayloadTest extends TestCase
     }
 
     #[Test]
+    public function an_unknown_payload_connection_is_reported_once_and_falls_back(): void
+    {
+        // Arrange
+        Exceptions::fake();
+        Queue::push(new SimpleJob);
+        $this->renameConnection('my-cloudtasks-connection', to: 'handler');
+
+        // Act
+        $response = $this->handle($this->lastTask());
+
+        // Assert
+        $response->assertOk();
+        $this->assertRan('SimpleJob:success');
+        $this->assertReportedOnce('my-cloudtasks-connection');
+    }
+
+    #[Test]
+    public function an_unknown_command_connection_is_reported_once_and_falls_back(): void
+    {
+        // Arrange
+        Exceptions::fake();
+        dispatch((new SimpleJob)->onConnection('my-other-cloudtasks-connection'));
+        $task = $this->lastTask();
+        $this->renameConnection('my-other-cloudtasks-connection', to: 'handler');
+
+        // Act
+        $response = $this->handle($task, $this->withoutDestination($this->bodyOf($task)));
+
+        // Assert
+        $response->assertOk();
+        $this->assertRan('SimpleJob:success');
+        $this->assertReportedOnce('my-other-cloudtasks-connection');
+    }
+
+    #[Test]
     public function a_cloud_run_job_pushed_to_its_connection_is_released_to_cloud_run(): void
     {
         // Arrange
@@ -316,6 +353,14 @@ class QueueAndConnectionInPayloadTest extends TestCase
     private function assertRan(string $output): void
     {
         Event::assertDispatched(fn (JobOutput $event) => $event->output === $output);
+    }
+
+    private function assertReportedOnce(string $connection): void
+    {
+        Exceptions::assertReportedCount(1);
+        Exceptions::assertReported(
+            fn (ConnectionNotConfigured $e) => str_contains($e->getMessage(), "[$connection]")
+        );
     }
 
     private function renameConnection(string $from, string $to): void

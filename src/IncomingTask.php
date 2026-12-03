@@ -24,6 +24,8 @@ use Google\Cloud\Tasks\V2\Client\CloudTasksClient;
  */
 class IncomingTask
 {
+    private ?string $connection = null;
+
     /**
      * @param  JobShape  $task
      */
@@ -52,7 +54,7 @@ class IncomingTask
 
     public function connection(): string
     {
-        return $this->configured($this->task['internal']['connection'] ?? null)
+        return $this->connection ??= $this->configured($this->task['internal']['connection'] ?? null)
             ?? $this->configured($this->command()['connection'] ?? null)
             ?? config()->string('queue.default');
     }
@@ -63,7 +65,13 @@ class IncomingTask
             return null;
         }
 
-        return is_array(config('queue.connections.'.$connection)) ? $connection : null;
+        if (is_array(config('queue.connections.'.$connection))) {
+            return $connection;
+        }
+
+        report(new ConnectionNotConfigured($connection));
+
+        return null;
     }
 
     public function queue(): string
