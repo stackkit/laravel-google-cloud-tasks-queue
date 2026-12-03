@@ -111,35 +111,20 @@ class TaskExistsTest extends TestCase
     {
         $transport = new class($status, $code) implements TransportInterface
         {
-            public function __construct(private string $status, private int $code)
-            {
-                //
-            }
+            public function __construct(private string $status, private int $code) {}
 
             public function startUnaryCall(Call $call, array $options)
             {
                 return Create::rejectionFor(new ApiException($this->status, $this->code, $this->status));
             }
 
-            public function startBidiStreamingCall(Call $call, array $options)
-            {
-                //
-            }
+            public function startBidiStreamingCall(Call $call, array $options) {}
 
-            public function startClientStreamingCall(Call $call, array $options)
-            {
-                //
-            }
+            public function startClientStreamingCall(Call $call, array $options) {}
 
-            public function startServerStreamingCall(Call $call, array $options)
-            {
-                //
-            }
+            public function startServerStreamingCall(Call $call, array $options) {}
 
-            public function close()
-            {
-                //
-            }
+            public function close() {}
         };
 
         return new CloudTasksApiConcrete(new CloudTasksClient(['transport' => $transport]));
