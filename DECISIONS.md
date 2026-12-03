@@ -68,6 +68,14 @@ Why: a retry would break rule 1.
 Accepted cost: a short error from Google, such as a quota error, sends the job
 to `failed_jobs`. `queue:retry` brings it back.
 
+A release more than 30 days ahead is a failed release too. Google refuses it,
+and the job fails. The package does not cap the delay, so a job never runs
+earlier than asked.
+
+Listeners hear only that the job failed. `JobReleasedAfterException` does not
+fire, because the job was never released. Laravel's own drivers do the same
+(rule 5).
+
 Source: PR #231, commit `30eaaed`. The maintainer confirmed it after PR #231
 first answered 5xx in `eeb7360`.
 
@@ -110,8 +118,8 @@ Source: PR #230, commit `6396730`, `throw_unless` in
 
 A retry by Cloud Tasks or Cloud Run counts as an attempt, whatever caused
 it. That includes a retry after an answer the package gave itself before the
-job ran. These answers are the 404 or 500 of rule 8, a 422, and a 500 from a
-`TaskIncoming` listener.
+job ran. These answers are the 404 or 500 of rule 8, a 422, and the HTTP or
+auth error of a `TaskIncoming` listener (rule 16).
 
 Why: Laravel counts every delivery, before the job runs (rule 5). The
 `database` driver counts on pop in `DatabaseQueue::markJobAsReserved()`.
@@ -208,6 +216,44 @@ because Cloud Tasks has no worker that keeps the cache between attempts.
 
 Source: PR #227, commit `cdd68b5`, `Worker::markJobAsFailedIfWillExceedMaxExceptions()`.
 Rule 3 keeps the attempt count in the payload the same way.
+
+### 16. A `TaskIncoming` listener stops the job only with an HTTP or auth error
+
+When a `TaskIncoming` listener throws an HTTP exception, such as
+`abort(403)`, or Laravel's `AuthorizationException` or
+`AuthenticationException`, the job does not run. The handler answers that
+error's status: the HTTP status, 403 or 401. Any other exception is reported,
+and the job runs.
+
+Why: a listener that guards the endpoint with `Gate::authorize()` must still
+stop the job. A listener that crashes for another reason must not block every
+job.
+
+Source: PR #229, `TaskHandler::announce()`. The maintainer added the auth
+errors.
+
+### 17. The package does not limit the size of an inline Cloud Run payload
+
+Without `payload_disk`, the package sends the payload inline, whatever its
+size. If Google rejects it, the error shows at dispatch.
+
+Why: Google's docs do not say that the 32 KB limit for an environment
+variable applies to a Cloud Run Job override, and no one saw Google reject
+one. A check in the package could break dispatches that work today.
+
+Source: issue #218. PR #226 first threw above 32768 bytes. The maintainer
+dropped that check.
+
+### 18. A pause that ends by itself fires `QueueResumed`
+
+When a `pauseFor()` ends, the scheduler resumes the Cloud Tasks queue and
+fires `QueueResumed`, the same as a resume by hand.
+
+Why: the package resumes a real queue at Google, so listeners hear about it.
+Laravel fires nothing when a pause ends, because it has no queue elsewhere to
+resume. Rule 5 allows the difference.
+
+Source: PR #227, `ExpiringPauses`.
 
 ## Open questions
 
