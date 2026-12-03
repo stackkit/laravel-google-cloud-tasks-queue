@@ -11,7 +11,9 @@ use function Safe\base64_decode;
 
 use Illuminate\Container\Container;
 use Illuminate\Queue\WorkerOptions;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Queue\Events\JobTimedOut;
 use Stackkit\LaravelGoogleCloudTasksQueue\Worker;
 use Google\Cloud\Tasks\V2\Client\CloudTasksClient;
 use Stackkit\LaravelGoogleCloudTasksQueue\IncomingTask;
@@ -100,6 +102,8 @@ class WorkCloudRunJob extends Command
         /** @var Worker $worker */
         $worker = app('cloud-tasks.worker');
 
+        $this->forgetPayloadFileOnTimeout();
+
         // We manually manage retries by releasing jobs (which pushes a new task back to Cloud Tasks),
         // so we never want to return a failure exit code as that will result in duplicate job attempts
         // if retries are configured on the cloud run job.
@@ -182,6 +186,11 @@ class WorkCloudRunJob extends Command
         [$disk, $path] = explode(':', $payloadPath, 2);
 
         Storage::disk($disk)->delete($path);
+    }
+
+    private function forgetPayloadFileOnTimeout(): void
+    {
+        Event::listen(JobTimedOut::class, fn () => $this->forgetPayloadFile());
     }
 
     private function cloudRunRetries(): int

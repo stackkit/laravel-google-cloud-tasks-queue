@@ -18,6 +18,8 @@ use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\Attributes\Test;
 use Illuminate\Support\Facades\Storage;
 use Tests\Support\JobThatWillBeReleased;
+use Illuminate\Queue\Events\JobProcessed;
+use Tests\Support\JobThatSignalsATimeout;
 use Illuminate\Queue\Events\JobProcessing;
 use Stackkit\LaravelGoogleCloudTasksQueue\IncomingTask;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
@@ -582,6 +584,24 @@ class CloudRunJobTest extends TestCase
         // Assert
         Event::assertDispatched(fn (JobOutput $event) => $event->output === 'FailingJob:failed');
         $this->assertSame([], $this->payloadFiles());
+    }
+
+    #[Test]
+    public function payload_file_is_deleted_when_the_job_times_out(): void
+    {
+        // Arrange
+        $this->storePayloadsOnDisk();
+        $this->dispatch(new JobThatSignalsATimeout);
+        $filesAfterTimeout = null;
+        Event::listen(JobProcessed::class, function () use (&$filesAfterTimeout) {
+            $filesAfterTimeout = $this->payloadFiles();
+        });
+
+        // Act
+        $this->runLastTask();
+
+        // Assert
+        $this->assertSame([], $filesAfterTimeout);
     }
 
     #[Test]
