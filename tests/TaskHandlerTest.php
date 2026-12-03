@@ -18,6 +18,7 @@ use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Support\FailingJobWithNoMaxTries;
 use Tests\Support\FailingJobWithRetryUntil;
 use Tests\Support\FailingJobWithUnlimitedTries;
+use Tests\Support\JobThatDeletesItselfAndFails;
 use Illuminate\Queue\Events\JobReleasedAfterException;
 use Tests\Support\FailingJobWithMaxTriesAndRetryUntil;
 use Stackkit\LaravelGoogleCloudTasksQueue\IncomingTask;
@@ -297,5 +298,19 @@ class TaskHandlerTest extends TestCase
 
         // Assert
         Event::assertDispatched(JobReleasedAfterException::class);
+    }
+
+    #[Test]
+    public function a_job_that_deletes_itself_and_then_fails_is_not_released()
+    {
+        // Arrange
+        Event::fake(JobReleasedAfterException::class);
+
+        // Act
+        $this->dispatch(new JobThatDeletesItselfAndFails)->run();
+
+        // Assert
+        Event::assertNotDispatched(JobReleasedAfterException::class);
+        CloudTasksApi::assertCreatedTaskCount(1);
     }
 }
