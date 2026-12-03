@@ -339,6 +339,8 @@ Cloud Tasks has its own retry configuration options like:
 
 These are ignored by this package. Instead, you can configure retry behavior directly in Laravel.
 
+`Queue::pause()` and `queue:pause` pause the Cloud Tasks queue itself. `Queue::pauseFor()` resumes it through Laravel's scheduler, within a minute after the time ends, so it needs `schedule:run` to be running.
+
 ### Authentication
 
 If you're not using your master service account (which has all abilities), assign the following roles to your service account to make it working:

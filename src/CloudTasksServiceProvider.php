@@ -12,6 +12,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\QueuePaused;
 use Illuminate\Queue\Events\QueueResumed;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Queue\Events\JobExceptionOccurred;
 use Google\Cloud\Tasks\V2\Client\CloudTasksClient;
@@ -28,6 +29,7 @@ class CloudTasksServiceProvider extends LaravelServiceProvider
         $this->registerConfig();
         $this->registerRoutes();
         $this->registerEvents();
+        $this->registerPauseEvents();
         $this->registerCommands();
     }
 
@@ -118,16 +120,28 @@ class CloudTasksServiceProvider extends LaravelServiceProvider
                 return;
             }
         });
+    }
 
+    private function registerPauseEvents(): void
+    {
         if (! class_exists(QueuePaused::class)) {
             return;
         }
 
+        /** @var Dispatcher $events */
+        $events = app('events');
+
         $events->listen(QueuePaused::class, function (QueuePaused $event) {
             $queue = Queue::connection($event->connection);
 
-            if ($queue instanceof CloudTasksQueue) {
-                $queue->pause($event->queue);
+            if (! $queue instanceof CloudTasksQueue) {
+                return;
+            }
+
+            $queue->pause($event->queue);
+
+            if ($event->ttl !== null) {
+                ExpiringPauses::add($event->connection, $event->queue);
             }
         });
 
@@ -137,6 +151,10 @@ class CloudTasksServiceProvider extends LaravelServiceProvider
             if ($queue instanceof CloudTasksQueue) {
                 $queue->resume($event->queue);
             }
+        });
+
+        $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
+            $schedule->call(fn () => ExpiringPauses::resumeExpired())->everyMinute();
         });
     }
 
