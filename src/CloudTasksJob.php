@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Stackkit\LaravelGoogleCloudTasksQueue;
 
 use Exception;
+use Throwable;
 
 use function Safe\json_encode;
 
@@ -104,10 +105,23 @@ class CloudTasksJob extends LaravelJob implements JobContract
     {
         parent::release($delay);
 
-        $this->driver->release($this, $delay);
+        $this->releaseOnDriver($delay);
+
+        if ($this->hasFailed()) {
+            return;
+        }
 
         if (! data_get($this->job, 'internal.errored')) {
             event(new JobReleased($this->getConnectionName(), $this, $delay));
+        }
+    }
+
+    private function releaseOnDriver(int $delay): void
+    {
+        try {
+            $this->driver->release($this, $delay);
+        } catch (Throwable $e) {
+            $this->fail(CouldNotReleaseJob::because($e));
         }
     }
 }

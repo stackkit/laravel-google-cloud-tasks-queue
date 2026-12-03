@@ -1,0 +1,172 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+use Override;
+use ArrayObject;
+use Tests\Support\JobOutput;
+use Tests\Support\FailingJob;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Tests\Support\FlakyCloudTasksApi;
+use Illuminate\Queue\Events\JobFailed;
+use PHPUnit\Framework\Attributes\Test;
+use Illuminate\Support\Facades\Artisan;
+use Tests\Support\JobThatWillBeReleased;
+use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
+use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksQueue;
+use Stackkit\LaravelGoogleCloudTasksQueue\CouldNotReleaseJob;
+use Stackkit\LaravelGoogleCloudTasksQueue\Events\JobReleased;
+
+class ReleaseTest extends TestCase
+{
+    private FlakyCloudTasksApi $api;
+
+    #[Override]
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        CloudTasksApi::swap($this->api = new FlakyCloudTasksApi);
+    }
+
+    #[Override]
+    protected function tearDown(): void
+    {
+        CloudTasksQueue::forgetHandlerUrlCallback();
+        putenv('CLOUD_TASKS_PAYLOAD');
+        putenv('CLOUD_TASKS_TASK_NAME');
+
+        parent::tearDown();
+    }
+
+    #[Test]
+    public function a_failed_create_task_during_release_fails_the_job()
+    {
+        // Arrange
+        Event::fake([JobReleased::class, JobOutput::class]);
+        $failed = $this->listenForFailedJobs();
+        $dispatched = $this->dispatch(new FailingJob);
+        $this->api->failing = true;
+
+        // Act
+        $response = $this->handle($dispatched);
+
+        // Assert
+        $response->assertOk();
+        $this->assertJobFailedOnce($failed);
+        Event::assertNotDispatched(JobReleased::class);
+        Event::assertDispatched(fn (JobOutput $event) => $event->output === 'FailingJob:failed');
+    }
+
+    #[Test]
+    public function a_failed_create_task_during_a_release_by_the_job_fails_the_job()
+    {
+        // Arrange
+        Event::fake(JobReleased::class);
+        $failed = $this->listenForFailedJobs();
+        $dispatched = $this->dispatch(new JobThatWillBeReleased(10));
+        $this->api->failing = true;
+
+        // Act
+        $response = $this->handle($dispatched);
+
+        // Assert
+        $response->assertOk();
+        $this->assertJobFailedOnce($failed);
+        Event::assertNotDispatched(JobReleased::class);
+    }
+
+    #[Test]
+    public function a_job_that_fails_without_a_release_problem_still_returns_ok()
+    {
+        // Arrange
+        $dispatched = $this->dispatch(new FailingJob);
+
+        // Act
+        $response = $this->handle($dispatched);
+
+        // Assert
+        $response->assertOk();
+        $this->assertCount(2, $this->createdTasks);
+    }
+
+    #[Test]
+    public function a_failed_create_task_during_release_fails_the_job_in_the_cloud_run_job_command()
+    {
+        // Arrange
+        Event::fake(JobReleased::class);
+        $failed = $this->listenForFailedJobs();
+        $dispatched = $this->dispatch(new FailingJob);
+        putenv('CLOUD_TASKS_PAYLOAD='.base64_encode($dispatched->payload));
+        putenv('CLOUD_TASKS_TASK_NAME=test-task-name');
+        $this->api->failing = true;
+
+        // Act
+        $exitCode = Artisan::call('cloud-tasks:work-job');
+
+        // Assert
+        $this->assertSame(0, $exitCode);
+        $this->assertJobFailedOnce($failed);
+        Event::assertNotDispatched(JobReleased::class);
+    }
+
+    #[Test]
+    public function the_cloud_run_job_command_still_succeeds_when_the_release_works()
+    {
+        // Arrange
+        $dispatched = $this->dispatch(new FailingJob);
+        putenv('CLOUD_TASKS_PAYLOAD='.base64_encode($dispatched->payload));
+        putenv('CLOUD_TASKS_TASK_NAME=test-task-name');
+
+        // Act & Assert
+        $this->artisan('cloud-tasks:work-job')->assertSuccessful();
+        $this->assertCount(2, $this->createdTasks);
+    }
+
+    #[Test]
+    public function a_failing_handler_url_callback_during_release_fails_the_job()
+    {
+        // Arrange
+        $failed = $this->listenForFailedJobs();
+        $dispatched = $this->dispatch(new FailingJob);
+        CloudTasksQueue::configureHandlerUrlUsing(static fn () => throw new \RuntimeException('no url'));
+
+        // Act
+        $response = $this->handle($dispatched);
+
+        // Assert
+        $response->assertOk();
+        $this->assertJobFailedOnce($failed);
+    }
+
+    private function handle(Support\DispatchedJob $dispatched)
+    {
+        return $this->call(
+            method: 'POST',
+            uri: route('cloud-tasks.handle-task'),
+            server: ['HTTP_X_CLOUDTASKS_TASKNAME' => (string) str($dispatched->task->getName())->after('/tasks/')],
+            content: $dispatched->payload,
+        );
+    }
+
+    private function listenForFailedJobs(): ArrayObject
+    {
+        $failed = new ArrayObject;
+
+        Event::listen(JobFailed::class, fn (JobFailed $event) => $failed->append($event->exception));
+
+        return $failed;
+    }
+
+    private function assertJobFailedOnce(ArrayObject $failed): void
+    {
+        $this->assertCount(1, $this->createdTasks);
+        $this->assertSame(1, DB::table('failed_jobs')->count());
+        $this->assertCount(1, $failed);
+        $this->assertInstanceOf(CouldNotReleaseJob::class, $failed[0]);
+        $this->assertNotNull($failed[0]->getPrevious());
+    }
+}
