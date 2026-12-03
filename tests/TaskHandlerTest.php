@@ -24,6 +24,7 @@ use Tests\Support\FailingJobWithUnlimitedTries;
 use Tests\Support\FailingListenerWithMaxExceptions;
 use Illuminate\Queue\Events\JobReleasedAfterException;
 use Tests\Support\FailingJobWithMaxTriesAndRetryUntil;
+use Tests\Support\FailingJobWithOneTryAndOneException;
 use Stackkit\LaravelGoogleCloudTasksQueue\IncomingTask;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksQueue;
@@ -266,6 +267,21 @@ class TaskHandlerTest extends TestCase
         // Assert
         Event::assertDispatched(JobOutput::class, 4);
         $this->assertDatabaseCount('failed_jobs', 1);
+    }
+
+    #[Test]
+    public function a_job_at_both_limits_fails_once()
+    {
+        // Arrange
+        Event::fake([JobOutput::class]);
+        $job = $this->dispatch(new FailingJobWithOneTryAndOneException);
+
+        // Act
+        $job->run();
+
+        // Assert
+        $failed = fn (JobOutput $event) => $event->output === 'FailingJob:failed';
+        $this->assertCount(1, Event::dispatched(JobOutput::class, $failed));
     }
 
     #[Test]

@@ -79,6 +79,13 @@ class Worker extends LaravelWorker
     {
         assert($job instanceof CloudTasksJob);
 
+        // When the max attempts check has already failed this job, the listener
+        // set the exception count back to 0. If we counted it again, we would
+        // fail the job a second time, so we leave a failed job alone here.
+        if ($job->hasFailed()) {
+            return;
+        }
+
         $maxExceptions = $job->maxExceptions();
 
         if ($maxExceptions === null) {
