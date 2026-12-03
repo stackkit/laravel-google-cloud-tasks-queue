@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Stackkit\LaravelGoogleCloudTasksQueue;
 
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Queue;
 
 class ExpiringPauses
 {
@@ -20,14 +19,25 @@ class ExpiringPauses
 
     public static function resumeExpired(): void
     {
+        $manager = self::manager();
+
+        if (! method_exists($manager, 'isPaused') || ! method_exists($manager, 'resume')) {
+            return;
+        }
+
         $pauses = self::all();
-        $expired = array_filter($pauses, fn (array $pause) => ! Queue::isPaused(...$pause));
+        $expired = array_filter($pauses, fn (array $pause) => ! $manager->isPaused(...$pause));
 
         Cache::forever(self::KEY, array_values(array_diff_key($pauses, $expired)));
 
         foreach ($expired as [$connection, $queue]) {
-            Queue::resume($connection, $queue);
+            $manager->resume($connection, $queue);
         }
+    }
+
+    private static function manager(): object
+    {
+        return app('queue');
     }
 
     /**
