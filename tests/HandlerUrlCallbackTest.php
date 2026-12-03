@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace Tests;
 
 use Override;
+use Tests\Support\User;
 use Tests\Support\FailingJob;
 use Google\Cloud\Tasks\V2\Task;
+use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Support\EncryptedFailingJob;
 use Illuminate\Support\Facades\Artisan;
+use Tests\Support\JobThatDeletesItsUser;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksQueue;
 
@@ -51,6 +54,29 @@ class HandlerUrlCallbackTest extends TestCase
         $this->assertCount(2, $this->createdTasks);
         $this->assertCount(2, $seen);
         $this->assertSame('https://example.com/my-url', $this->lastTask()->getHttpRequest()->getUrl());
+    }
+
+    #[Test]
+    public function the_handler_url_callback_gets_null_when_the_job_cannot_be_restored()
+    {
+        // Arrange
+        $seen = [];
+        CloudTasksQueue::configureHandlerUrlUsing(static function (?object $job) use (&$seen) {
+            $seen[] = $job;
+
+            return 'https://example.com/my-url';
+        });
+        $user = User::create(['name' => 'John', 'email' => 'john@example.com', 'password' => 'secret']);
+        $dispatched = $this->dispatch(new JobThatDeletesItsUser($user));
+
+        // Act
+        $response = $this->handle($dispatched);
+
+        // Assert
+        $response->assertOk();
+        $this->assertCount(2, $this->createdTasks);
+        $this->assertNull(end($seen));
+        $this->assertSame(0, DB::table('failed_jobs')->count());
     }
 
     #[Test]

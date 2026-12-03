@@ -282,7 +282,7 @@ Or access the job being dispatched:
 CloudTasksQueue::configureHandlerUrlUsing(static fn(MyJob $job) => 'https://example.com/my-url/' . $job->something());
 ```
 
-When a job is released or retried with `queue:retry`, the callback receives the job restored from the payload. It receives `null` when the payload holds no job, for example with string jobs.
+When a job is released or retried with `queue:retry`, the callback receives the job restored from the payload. It receives `null` when the payload holds no job, for example with string jobs, or when the job cannot be restored, for example because a model it uses was deleted.
 
 #### Configure worker options
 

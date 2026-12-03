@@ -395,6 +395,11 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
             return null;
         }
 
+        return rescue(fn () => $this->jobFrom($command), report: false);
+    }
+
+    private function jobFrom(string $command): ?object
+    {
         $serialized = str_starts_with($command, 'O:') ? $command : app(Encrypter::class)->decrypt($command);
         $job = is_string($serialized) ? unserialize($serialized) : null;
 
