@@ -252,6 +252,21 @@ class QueueAndConnectionInPayloadTest extends TestCase
     }
 
     #[Test]
+    public function a_handler_without_the_dispatching_connection_runs_on_its_default(): void
+    {
+        // Arrange
+        Queue::push(new SimpleJob);
+        $this->renameConnection('my-cloudtasks-connection', to: 'handler');
+
+        // Act
+        $response = $this->handle($this->lastTask());
+
+        // Assert
+        $response->assertOk();
+        $this->assertRan('SimpleJob:success');
+    }
+
+    #[Test]
     public function a_cloud_run_job_pushed_to_its_connection_is_released_to_cloud_run(): void
     {
         // Arrange
@@ -301,6 +316,15 @@ class QueueAndConnectionInPayloadTest extends TestCase
     private function assertRan(string $output): void
     {
         Event::assertDispatched(fn (JobOutput $event) => $event->output === $output);
+    }
+
+    private function renameConnection(string $from, string $to): void
+    {
+        config([
+            "queue.connections.$to" => config("queue.connections.$from"),
+            "queue.connections.$from" => null,
+            'queue.default' => $to,
+        ]);
     }
 
     private function lastTask(): Task

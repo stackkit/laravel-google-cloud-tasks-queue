@@ -52,9 +52,18 @@ class IncomingTask
 
     public function connection(): string
     {
-        return $this->task['internal']['connection']
-            ?? $this->command()['connection']
+        return $this->configured($this->task['internal']['connection'] ?? null)
+            ?? $this->configured($this->command()['connection'] ?? null)
             ?? config()->string('queue.default');
+    }
+
+    private function configured(?string $connection): ?string
+    {
+        if ($connection === null) {
+            return null;
+        }
+
+        return is_array(config('queue.connections.'.$connection)) ? $connection : null;
     }
 
     public function queue(): string
