@@ -15,6 +15,7 @@ use Illuminate\Queue\Events\JobFailed;
 use PHPUnit\Framework\Attributes\Test;
 use Illuminate\Support\Facades\Artisan;
 use Tests\Support\JobThatWillBeReleased;
+use Tests\Support\JobThatHitsTheTimeLimit;
 use Illuminate\Queue\Events\JobReleasedAfterException;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksQueue;
@@ -78,6 +79,38 @@ class ReleaseTest extends TestCase
         $response->assertOk();
         $this->assertJobFailedOnce($failed);
         Event::assertNotDispatched(JobReleased::class);
+    }
+
+    #[Test]
+    public function a_failed_release_after_a_timeout_fails_the_job()
+    {
+        // Arrange
+        Event::fake(JobReleased::class);
+        $failed = $this->listenForFailedJobs();
+        $dispatched = $this->dispatch(new JobThatHitsTheTimeLimit);
+        $this->api->failing = true;
+
+        // Act
+        $response = $this->handle($dispatched);
+
+        // Assert
+        $response->assertOk();
+        $this->assertJobFailedOnce($failed);
+        Event::assertNotDispatched(JobReleased::class);
+    }
+
+    #[Test]
+    public function a_working_release_after_a_timeout_retries_the_job()
+    {
+        // Arrange
+        $dispatched = $this->dispatch(new JobThatHitsTheTimeLimit);
+
+        // Act
+        $this->handle($dispatched);
+
+        // Assert
+        $this->assertCount(2, $this->createdTasks);
+        $this->assertSame(0, DB::table('failed_jobs')->count());
     }
 
     #[Test]
