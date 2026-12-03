@@ -395,6 +395,9 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
             return null;
         }
 
+        // Restoring the job reloads its models, which throws when one was deleted
+        // while the job ran. We pass null instead, so the release goes through
+        // and the next attempt can drop the job via deleteWhenMissingModels.
         return rescue(fn () => $this->jobFrom($command), report: false);
     }
 
