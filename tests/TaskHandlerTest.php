@@ -9,16 +9,22 @@ use Tests\Support\JobOutput;
 use Tests\Support\SimpleJob;
 use Tests\Support\FailingJob;
 use Tests\Support\EncryptedJob;
+use Tests\Support\JobThatTimesOut;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Queue\Events\JobFailed;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Support\SimpleJobWithTimeout;
+use Tests\Support\WorkerThatStaysAlive;
+use Illuminate\Queue\Events\JobTimedOut;
 use Tests\Support\FailingJobWithMaxTries;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Support\FailingJobWithNoMaxTries;
 use Tests\Support\FailingJobWithRetryUntil;
 use Tests\Support\FailingJobWithUnlimitedTries;
 use Tests\Support\JobThatDeletesItselfAndFails;
+use Illuminate\Contracts\Debug\ExceptionHandler;
+use Tests\Support\JobThatTimesOutAndFailsOnTimeout;
 use Illuminate\Queue\Events\JobReleasedAfterException;
 use Tests\Support\FailingJobWithMaxTriesAndRetryUntil;
 use Stackkit\LaravelGoogleCloudTasksQueue\IncomingTask;
@@ -312,5 +318,64 @@ class TaskHandlerTest extends TestCase
         // Assert
         Event::assertNotDispatched(JobReleasedAfterException::class);
         CloudTasksApi::assertCreatedTaskCount(1);
+    }
+
+    #[Test]
+    public function a_timeout_releases_the_job_and_ends_the_request_successfully()
+    {
+        // Arrange
+        $worker = $this->workerThatStaysAlive();
+
+        // Act
+        $this->dispatch(new JobThatTimesOut)->run();
+
+        // Assert
+        $this->assertTrue($worker->exitedSuccessfully);
+        CloudTasksApi::assertCreatedTaskCount(2);
+    }
+
+    #[Test]
+    public function a_timed_out_job_that_fails_on_timeout_fails_once()
+    {
+        // Arrange
+        Event::fake([JobOutput::class, JobFailed::class]);
+        $this->workerThatStaysAlive();
+
+        // Act
+        $this->dispatch(new JobThatTimesOutAndFailsOnTimeout)->run();
+
+        // Assert
+        Event::assertDispatchedTimes(JobOutput::class, 1);
+        Event::assertDispatchedTimes(JobFailed::class, 1);
+    }
+
+    #[Test]
+    public function a_timeout_is_handled_for_the_job_that_timed_out()
+    {
+        // Arrange
+        Event::fake(JobTimedOut::class);
+        $this->workerThatStaysAlive();
+        $this->dispatch(new SimpleJob)->run();
+        $this->dispatch(new SimpleJob)->run();
+
+        // Act
+        $this->dispatch(new JobThatTimesOut)->run();
+
+        // Assert
+        Event::assertDispatchedTimes(JobTimedOut::class, 1);
+        Event::assertDispatched(
+            JobTimedOut::class,
+            fn (JobTimedOut $event) => $event->job->resolveName() === JobThatTimesOut::class
+        );
+    }
+
+    private function workerThatStaysAlive(): WorkerThatStaysAlive
+    {
+        return $this->app->instance('cloud-tasks.worker', new WorkerThatStaysAlive(
+            $this->app['queue'],
+            $this->app['events'],
+            $this->app[ExceptionHandler::class],
+            fn () => false,
+        ));
     }
 }
