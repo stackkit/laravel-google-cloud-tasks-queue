@@ -9,7 +9,9 @@ use Tests\Support\JobOutput;
 use Tests\Support\SimpleJob;
 use Tests\Support\FailingJob;
 use Tests\Support\EncryptedJob;
+use Tests\Support\DispatchedJob;
 use Illuminate\Queue\WorkerOptions;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Support\SimpleJobWithTimeout;
@@ -17,7 +19,9 @@ use Tests\Support\FailingJobWithMaxTries;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Support\FailingJobWithNoMaxTries;
 use Tests\Support\FailingJobWithRetryUntil;
+use Tests\Support\FailingJobWithMaxExceptions;
 use Tests\Support\FailingJobWithUnlimitedTries;
+use Tests\Support\FailingListenerWithMaxExceptions;
 use Illuminate\Queue\Events\JobReleasedAfterException;
 use Tests\Support\FailingJobWithMaxTriesAndRetryUntil;
 use Stackkit\LaravelGoogleCloudTasksQueue\IncomingTask;
@@ -210,6 +214,57 @@ class TaskHandlerTest extends TestCase
         // Now we travel to 5 minutes from now, and the job should fail.
         $this->travelTo('2020-01-01 00:05:00');
         $job->run();
+        $this->assertDatabaseCount('failed_jobs', 1);
+    }
+
+    #[Test]
+    public function after_max_exceptions_it_will_log_to_failed_table()
+    {
+        // Arrange
+        Event::fake([JobOutput::class]);
+        $job = $this->dispatch(new FailingJobWithMaxExceptions);
+
+        // Act
+        $job->runAndGetReleasedJob()->runAndGetReleasedJob()->run();
+
+        // Assert
+        Event::assertDispatched(JobOutput::class, 4);
+        $this->assertDatabaseCount('failed_jobs', 1);
+    }
+
+    #[Test]
+    public function max_exceptions_count_without_a_shared_cache()
+    {
+        // Arrange
+        config()->set('cache.default', 'array');
+        $job = $this->dispatch(new FailingJobWithMaxExceptions);
+
+        // Act
+        $job = $job->runAndGetReleasedJob();
+        Cache::flush();
+        $job = $job->runAndGetReleasedJob();
+        Cache::flush();
+        $job->run();
+
+        // Assert
+        $this->assertDatabaseCount('failed_jobs', 1);
+    }
+
+    #[Test]
+    public function queued_listener_after_max_exceptions_it_will_log_to_failed_table()
+    {
+        // Arrange
+        Event::fake([JobOutput::class]);
+        Event::listen('max-exceptions', FailingListenerWithMaxExceptions::class);
+        event('max-exceptions');
+        $task = end($this->createdTasks);
+        $listener = new DispatchedJob($task->getHttpRequest()->getBody(), $task, $this);
+
+        // Act
+        $listener->runAndGetReleasedJob()->runAndGetReleasedJob()->run();
+
+        // Assert
+        Event::assertDispatched(JobOutput::class, 4);
         $this->assertDatabaseCount('failed_jobs', 1);
     }
 

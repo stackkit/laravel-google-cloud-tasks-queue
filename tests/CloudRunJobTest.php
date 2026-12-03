@@ -15,6 +15,7 @@ use Google\Cloud\Tasks\V2\HttpMethod;
 use Illuminate\Support\Facades\Event;
 use PHPUnit\Framework\Attributes\Test;
 use Illuminate\Support\Facades\Storage;
+use Tests\Support\FailingJobWithMaxExceptions;
 use Stackkit\LaravelGoogleCloudTasksQueue\IncomingTask;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksQueue;
@@ -166,6 +167,31 @@ class CloudRunJobTest extends TestCase
 
         // Assert
         Event::assertDispatched(fn (JobOutput $event) => $event->output === 'EncryptedJob:success');
+    }
+
+    #[Test]
+    public function after_max_exceptions_it_will_log_to_failed_table(): void
+    {
+        // Arrange
+        Event::fake(JobOutput::class);
+        $this->createPayload(new FailingJobWithMaxExceptions);
+
+        // Act
+        $this->workLastTask();
+        $this->workLastTask();
+        $this->workLastTask();
+
+        // Assert
+        Event::assertDispatched(JobOutput::class, 4);
+        $this->assertDatabaseCount('failed_jobs', 1);
+    }
+
+    private function workLastTask(): void
+    {
+        $body = end($this->createdTasks)->getHttpRequest()->getBody();
+        $this->setEnvVars(base64_encode($body), 'test-task-name');
+
+        $this->artisan('cloud-tasks:work-job')->assertSuccessful();
     }
 
     #[Test]

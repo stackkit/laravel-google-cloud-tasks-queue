@@ -31,6 +31,7 @@ use Stackkit\LaravelGoogleCloudTasksQueue\Events\JobReleased;
  *      },
  *      internal?: array{
  *          attempts: int,
+ *          exceptions?: int,
  *          errored?: bool
  *      }
  *  }
@@ -91,6 +92,16 @@ class CloudTasksJob extends LaravelJob implements JobContract
     public function setAttempts(int $attempts): void
     {
         $this->job['internal']['attempts'] = $attempts;
+    }
+
+    public function exceptions(): int
+    {
+        return $this->job['internal']['exceptions'] ?? 0;
+    }
+
+    public function setExceptions(int $exceptions): void
+    {
+        $this->job['internal']['exceptions'] = $exceptions;
     }
 
     public function delete(): void

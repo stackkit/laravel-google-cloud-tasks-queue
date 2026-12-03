@@ -27,6 +27,7 @@ use Illuminate\Queue\Events\JobProcessed;
 use Tests\Support\FailingJobWithMaxTries;
 use Illuminate\Queue\Events\JobProcessing;
 use Tests\Support\SimpleJobWithDelayProperty;
+use Tests\Support\FailingJobWithMaxExceptions;
 use Tests\Support\FailingJobWithExponentialBackoff;
 use Illuminate\Queue\Events\JobReleasedAfterException;
 use Stackkit\LaravelGoogleCloudTasksQueue\IncomingTask;
@@ -685,5 +686,24 @@ class QueueTest extends TestCase
         $row = DB::table('failed_jobs')->latest('id')->first();
         $payload = json_decode($row->payload, true);
         $this->assertSame(0, $payload['internal']['attempts']);
+    }
+
+    #[Test]
+    public function it_resets_exceptions_when_retrying_a_failed_job(): void
+    {
+        // Arrange
+        CloudTasksApi::fake();
+
+        // Act
+        $this
+            ->dispatch(new FailingJobWithMaxExceptions)
+            ->runAndGetReleasedJob()
+            ->runAndGetReleasedJob()
+            ->run();
+
+        // Assert
+        $row = DB::table('failed_jobs')->latest('id')->first();
+        $payload = json_decode($row->payload, true);
+        $this->assertSame(0, $payload['internal']['exceptions']);
     }
 }
