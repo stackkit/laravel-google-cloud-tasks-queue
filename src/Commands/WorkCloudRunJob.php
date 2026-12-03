@@ -185,7 +185,10 @@ class WorkCloudRunJob extends Command
 
         [$disk, $path] = explode(':', $payloadPath, 2);
 
-        Storage::disk($disk)->delete($path);
+        // We do not want a failed delete to fail the command once the job ran,
+        // since Cloud Run would then run the job a second time. We report it
+        // and leave the file to the lifecycle rule of the bucket instead.
+        rescue(fn () => Storage::disk($disk)->delete($path));
     }
 
     private function forgetPayloadFileOnTimeout(): void

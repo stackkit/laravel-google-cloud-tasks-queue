@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Tests;
 
+use Mockery;
 use Override;
+use RuntimeException;
 use Tests\Support\JobOutput;
 use Tests\Support\SimpleJob;
 use Tests\Support\FailingJob;
@@ -16,11 +18,13 @@ use Google\Cloud\Tasks\V2\HttpMethod;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\Attributes\Test;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Storage;
 use Tests\Support\JobThatWillBeReleased;
 use Illuminate\Queue\Events\JobProcessed;
 use Tests\Support\JobThatSignalsATimeout;
 use Illuminate\Queue\Events\JobProcessing;
+use Illuminate\Support\Facades\Exceptions;
 use Stackkit\LaravelGoogleCloudTasksQueue\IncomingTask;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksQueue;
@@ -679,6 +683,41 @@ class CloudRunJobTest extends TestCase
     }
 
     #[Test]
+    public function the_command_exits_successfully_when_the_payload_file_cannot_be_deleted(): void
+    {
+        // Arrange
+        Event::fake(JobOutput::class);
+        Exceptions::fake();
+        $this->storePayloadsOnDisk();
+        $this->dispatch(new SimpleJob);
+        $this->refuseToDeletePayloadFiles();
+
+        // Act
+        $exit = $this->exitOfLastTask();
+
+        // Assert
+        $this->assertSame([1, 0], [Event::dispatched(JobOutput::class)->count(), $exit]);
+        $this->assertDeleteErrorReported();
+    }
+
+    #[Test]
+    public function the_timeout_listener_does_not_throw_when_the_payload_file_cannot_be_deleted(): void
+    {
+        // Arrange
+        Exceptions::fake();
+        $this->storePayloadsOnDisk();
+        $this->dispatch(new JobThatSignalsATimeout);
+        $this->refuseToDeletePayloadFiles();
+
+        // Act
+        $exit = $this->exitOfLastTask();
+
+        // Assert
+        $this->assertSame([0, 0], [$exit, DB::table('failed_jobs')->count()]);
+        $this->assertDeleteErrorReported();
+    }
+
+    #[Test]
     public function a_cloud_run_retry_counts_as_an_attempt(): void
     {
         // Arrange
@@ -839,6 +878,19 @@ class CloudRunJobTest extends TestCase
         dispatch(fn () => strlen($data));
     }
 
+    private function refuseToDeletePayloadFiles(): void
+    {
+        $disk = Mockery::mock(Storage::disk('local'))->makePartial();
+        $disk->shouldReceive('delete')->andThrow(new RuntimeException('storage.objects.delete denied'));
+
+        Storage::set('local', $disk);
+    }
+
+    private function assertDeleteErrorReported(): void
+    {
+        Exceptions::assertReported(fn (RuntimeException $e) => $e->getMessage() === 'storage.objects.delete denied');
+    }
+
     private function failCreatingTasksAfter(int $calls): void
     {
         CloudTasksApi::swap(new class($calls) extends CloudTasksApiFake
@@ -849,7 +901,7 @@ class CloudRunJobTest extends TestCase
             public function createTask(string $queueName, Task $task): Task
             {
                 if ($this->calls-- <= 0) {
-                    throw new \RuntimeException('createTask failed');
+                    throw new RuntimeException('createTask failed');
                 }
 
                 return parent::createTask($queueName, $task);
@@ -863,6 +915,14 @@ class CloudRunJobTest extends TestCase
         putenv('CLOUD_RUN_TASK_ATTEMPT='.$retry);
 
         $this->artisan('cloud-tasks:work-job')->run();
+    }
+
+    private function exitOfLastTask(): int|string
+    {
+        $this->setEnvVarsOf($this->lastTaskEnv());
+        putenv('CLOUD_RUN_TASK_ATTEMPT=0');
+
+        return rescue(fn () => Artisan::call('cloud-tasks:work-job'), fn ($e) => 'threw: '.$e->getMessage(), false);
     }
 
     /**

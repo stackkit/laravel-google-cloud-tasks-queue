@@ -169,7 +169,7 @@ CLOUD_TASKS_PAYLOAD_THRESHOLD=30000
 
 When the payload exceeds the threshold, it's stored in the disk and `CLOUD_TASKS_PAYLOAD_PATH` is used instead. Without a disk, a payload over 32768 bytes is not dispatched: the dispatch throws an exception.
 
-The command deletes the payload file after the job is done, failed or released. A file stays when the task never runs (deleted, paused or purged queue) or when the last Cloud Run retry crashes. Define a lifecycle rule for the GCS bucket to delete old payloads.
+The command deletes the payload file after the job is done, failed or released. A file stays when the task never runs (deleted, paused or purged queue), when the last Cloud Run retry crashes, or when the delete fails (the command reports the error and still exits 0). Define a lifecycle rule for the GCS bucket to delete old payloads.
 
 #### How It Works
 
