@@ -112,6 +112,28 @@ class TaskHandlerTest extends TestCase
     }
 
     #[Test]
+    public function an_app_engine_retry_after_a_crash_counts_as_an_attempt()
+    {
+        // Arrange
+        $this->withTaskType('appengine');
+        $dispatched = $this->dispatch(new FailingJob);
+
+        // Act
+        $this->call(
+            method: 'POST',
+            uri: route('cloud-tasks.handle-task'),
+            server: [
+                'HTTP_X_APPENGINE_TASKNAME' => (string) str($dispatched->task->getName())->after('/tasks/'),
+                'HTTP_X_APPENGINE_TASKRETRYCOUNT' => '2',
+            ],
+            content: $dispatched->payload,
+        );
+
+        // Assert
+        $this->assertDatabaseCount('failed_jobs', 1);
+    }
+
+    #[Test]
     public function uses_worker_options_callback_and_after_max_attempts_it_will_log_to_failed_table()
     {
         // Arrange
