@@ -234,9 +234,10 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
             $queueName,
             str($displayName)
                 ->afterLast('\\')
-                ->replaceMatches('![^-\pL\pN\s]+!u', '-')
-                ->replaceMatches('![-\s]+!u', '-')
+                ->ascii()
+                ->replaceMatches('![^A-Za-z0-9]+!', '-')
                 ->prepend(Str::random(self::TASK_NAME_PREFIX_LENGTH), '-')
+                ->take(500)
                 ->toString(),
         );
     }

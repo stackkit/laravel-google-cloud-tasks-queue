@@ -8,6 +8,7 @@ use Override;
 use Tests\Support\User;
 use Tests\Support\UserJob;
 use Illuminate\Support\Str;
+use Tests\Support\NamedJob;
 use Tests\Support\JobOutput;
 use Tests\Support\SimpleJob;
 use Tests\Support\FailingJob;
@@ -498,6 +499,55 @@ class QueueTest extends TestCase
         // Assert
         CloudTasksApi::assertTaskCreated(function (Task $task): bool {
             return str($task->getName())->test('/\/tasks\/[A-Za-z0-9]{32}-SimpleJob$/');
+        });
+    }
+
+    #[Test]
+    public function task_names_turn_letters_with_accents_into_ascii()
+    {
+        // Arrange
+        CloudTasksApi::fake();
+        Str::createRandomStringsUsingSequence(['01HSR4V9QE2F4T0K8RBAYQ88KEabcdef']);
+
+        // Act
+        $this->dispatch(new NamedJob('Café Ünïcode'));
+
+        // Assert
+        CloudTasksApi::assertTaskCreated(function (Task $task): bool {
+            return str($task->getName())->endsWith('/tasks/01HSR4V9QE2F4T0K8RBAYQ88KEabcdef-Cafe-Unicode');
+        });
+    }
+
+    #[Test]
+    public function task_names_only_contain_characters_cloud_tasks_allows()
+    {
+        // Arrange
+        CloudTasksApi::fake();
+
+        // Act
+        $this->dispatch(new NamedJob('日本 job ✓ #1'));
+
+        // Assert
+        CloudTasksApi::assertTaskCreated(function (Task $task): bool {
+            return preg_match('/^[A-Za-z0-9_-]+$/', str($task->getName())->afterLast('/')->toString()) === 1;
+        });
+    }
+
+    #[Test]
+    public function task_names_are_cut_to_500_characters()
+    {
+        // Arrange
+        CloudTasksApi::fake();
+        Str::createRandomStringsUsingSequence(['01HSR4V9QE2F4T0K8RBAYQ88KEabcdef']);
+
+        // Act
+        $this->dispatch(new NamedJob(str_repeat('a', 480)));
+
+        // Assert
+        CloudTasksApi::assertTaskCreated(function (Task $task): bool {
+            $taskId = str($task->getName())->afterLast('/')->toString();
+
+            return $taskId === '01HSR4V9QE2F4T0K8RBAYQ88KEabcdef-'.str_repeat('a', 467);
         });
     }
 
