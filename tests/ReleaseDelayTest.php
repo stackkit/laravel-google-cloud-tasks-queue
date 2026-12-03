@@ -13,8 +13,11 @@ use Google\Cloud\Tasks\V2\Task;
 use Illuminate\Support\Facades\Event;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Support\JobThatReleasesWithDelay;
+use Tests\Support\QueueThatReleasesInSeconds;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Google\Cloud\Tasks\V2\Client\CloudTasksClient;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
+use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksQueue;
 use Stackkit\LaravelGoogleCloudTasksQueue\Events\JobReleased;
 
 class ReleaseDelayTest extends TestCase
@@ -58,6 +61,19 @@ class ReleaseDelayTest extends TestCase
         $this->assertCount(2, $this->createdTasks);
         $this->assertEqualsWithDelta($now + $seconds, $this->lastTask()->getScheduleTime()->getSeconds(), 1);
         Event::assertDispatched(JobReleased::class, fn (JobReleased $event) => abs($event->delay - $seconds) <= 1);
+    }
+
+    #[Test]
+    public function an_app_can_override_release_with_a_delay_in_seconds()
+    {
+        // Arrange
+        $config = config('queue.connections.my-cloudtasks-connection');
+
+        // Act
+        $queue = new QueueThatReleasesInSeconds($config, app(CloudTasksClient::class));
+
+        // Assert
+        $this->assertInstanceOf(CloudTasksQueue::class, $queue);
     }
 
     private function handle(Support\DispatchedJob $dispatched)

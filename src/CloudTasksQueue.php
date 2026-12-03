@@ -352,6 +352,9 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
         // Job deletion will be handled by Cloud Tasks.
     }
 
+    // Apps may override this method with an int delay, so we keep the int here.
+    // The job turns any delay Laravel allows into seconds before it calls us,
+    // which means a wider type would only break those apps on an update.
     public function release(CloudTasksJob $job, int $delay = 0): void
     {
         $this->pushRaw(
