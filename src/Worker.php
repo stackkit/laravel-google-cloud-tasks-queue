@@ -9,7 +9,6 @@ use function Safe\set_time_limit;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Queue\Events\JobTimedOut;
 use Illuminate\Queue\Worker as LaravelWorker;
-use Illuminate\Contracts\Debug\ExceptionHandler;
 use Symfony\Component\ErrorHandler\Error\FatalError;
 
 /**
@@ -26,28 +25,63 @@ use Symfony\Component\ErrorHandler\Error\FatalError;
  */
 class Worker extends LaravelWorker
 {
+    private ?CloudTasksJob $job = null;
+
+    private WorkerOptions $options;
+
+    private bool $listensForTimeouts = false;
+
     public function process($connectionName, $job, WorkerOptions $options): void
     {
         assert($job instanceof CloudTasksJob);
 
         set_time_limit(max($this->timeoutForJob($job, $options), 0));
 
-        app(ExceptionHandler::class)->reportable(
-            fn (FatalError $error) => $this->onFatalError($error, $job, $options)
-        );
+        $this->listenForTimeouts();
 
-        parent::process($connectionName, $job, $options);
+        [$this->job, $this->options] = [$job, $options];
+
+        try {
+            parent::process($connectionName, $job, $options);
+        } finally {
+            $this->job = null;
+        }
     }
 
-    private function onFatalError(FatalError $error, CloudTasksJob $job, WorkerOptions $options): bool
+    private function listenForTimeouts(): void
     {
-        if (fnmatch('Maximum execution time * exceeded', $error->getMessage())) {
-            $this->onJobTimedOut($job, $options);
-
-            return false;
+        if ($this->listensForTimeouts) {
+            return;
         }
 
-        return true;
+        $this->exceptions->reportable(fn (FatalError $error) => $this->onFatalError($error));
+
+        $this->listensForTimeouts = true;
+    }
+
+    private function onFatalError(FatalError $error): ?bool
+    {
+        if (! $this->job || ! $this->isTimeout($error)) {
+            return null;
+        }
+
+        $this->onJobTimedOut($this->job, $this->options);
+
+        $this->exitSuccessfully();
+
+        return false;
+    }
+
+    private function isTimeout(FatalError $error): bool
+    {
+        return fnmatch('Maximum execution time * exceeded', $error->getMessage());
+    }
+
+    protected function exitSuccessfully(): void
+    {
+        response()->noContent()->send();
+
+        exit(0);
     }
 
     private function onJobTimedOut(CloudTasksJob $job, WorkerOptions $options): void
