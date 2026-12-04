@@ -17,6 +17,7 @@ use Google\Cloud\Tasks\V2\Client\CloudTasksClient;
 use Stackkit\LaravelGoogleCloudTasksQueue\IncomingTask;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksJob;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksQueue;
+use Stackkit\LaravelGoogleCloudTasksQueue\QueueWorkerOptions;
 
 /**
  * Artisan command to process Cloud Tasks jobs via Cloud Run Jobs.
@@ -181,12 +182,6 @@ class WorkCloudRunJob extends Command
      */
     private function getWorkerOptions(array $config): WorkerOptions
     {
-        $options = new WorkerOptions;
-
-        if (isset($config['backoff'])) {
-            $options->backoff = $config['backoff'];
-        }
-
-        return $options;
+        return QueueWorkerOptions::fromConfig($config);
     }
 }
