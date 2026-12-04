@@ -22,6 +22,7 @@ use Google\Cloud\Tasks\V2\HttpRequest;
 use Illuminate\Support\Facades\Storage;
 use Google\Cloud\Tasks\V2\AppEngineRouting;
 use Illuminate\Queue\Queue as LaravelQueue;
+use Illuminate\Contracts\Encryption\Encrypter;
 use Google\Cloud\Tasks\V2\AppEngineHttpRequest;
 use Google\Cloud\Tasks\V2\Client\CloudTasksClient;
 use Illuminate\Contracts\Queue\Queue as QueueContract;
@@ -323,7 +324,7 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
             }
         } else {
             $httpRequest = new HttpRequest;
-            $httpRequest->setUrl($this->getHandler($job));
+            $httpRequest->setUrl($this->getHandler($job ?? $this->commandIn($payload)));
             $httpRequest->setBody(json_encode($payload));
             $httpRequest->setHttpMethod(HttpMethod::POST);
             $httpRequest->setHeaders($headers);
@@ -357,7 +358,7 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
         $this->pushRaw(
             payload: $job->getRawBody(),
             queue: $job->getQueue(),
-            options: ['delay' => $delay, 'job' => $job],
+            options: ['delay' => $delay],
         );
     }
 
@@ -381,6 +382,31 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
         }
 
         return $handler.'/'.config()->string('cloud-tasks.uri');
+    }
+
+    /**
+     * @param  JobShape  $payload
+     */
+    private function commandIn(array $payload): ?object
+    {
+        $command = data_get($payload, 'data.command');
+
+        if (! static::$handlerUrlCallback || ! is_string($command)) {
+            return null;
+        }
+
+        // Restoring the job reloads its models, which throws when one was deleted
+        // while the job ran. We pass null instead, so the release goes through
+        // and the next attempt can drop the job via deleteWhenMissingModels.
+        return rescue(fn () => $this->jobFrom($command), report: false);
+    }
+
+    private function jobFrom(string $command): ?object
+    {
+        $serialized = str_starts_with($command, 'O:') ? $command : app(Encrypter::class)->decrypt($command);
+        $job = is_string($serialized) ? unserialize($serialized) : null;
+
+        return is_object($job) ? $job : null;
     }
 
     /**
