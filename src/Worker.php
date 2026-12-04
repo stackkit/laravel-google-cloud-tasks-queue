@@ -41,6 +41,9 @@ class Worker extends LaravelWorker
 
     private function onFatalError(FatalError $error, CloudTasksJob $job, WorkerOptions $options): bool
     {
+        // A timeout still leaves us enough memory to fail or release the job here.
+        // Any other fatal error, like running out of memory, leaves too little,
+        // so it ends in a 500 and the task handler counts the retry instead.
         if (fnmatch('Maximum execution time * exceeded', $error->getMessage())) {
             $this->onJobTimedOut($job, $options);
 
