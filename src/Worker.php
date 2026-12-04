@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Stackkit\LaravelGoogleCloudTasksQueue;
 
+use Throwable;
+
 use function Safe\set_time_limit;
 
 use Illuminate\Queue\WorkerOptions;
@@ -71,5 +73,31 @@ class Worker extends LaravelWorker
         if (! $job->isDeleted() && ! $job->isReleased() && ! $job->hasFailed()) {
             $job->release($this->calculateBackoff($job, $options));
         }
+    }
+
+    protected function markJobAsFailedIfWillExceedMaxExceptions($connectionName, $job, Throwable $e): void
+    {
+        assert($job instanceof CloudTasksJob);
+
+        // When the max attempts check has already failed this job, the listener
+        // set the exception count back to 0. If we counted it again, we would
+        // fail the job a second time, so we leave a failed job alone here.
+        if ($job->hasFailed()) {
+            return;
+        }
+
+        $maxExceptions = $job->maxExceptions();
+
+        if ($maxExceptions === null) {
+            return;
+        }
+
+        $job->setExceptions($job->exceptions() + 1);
+
+        if ($job->exceptions() < $maxExceptions) {
+            return;
+        }
+
+        $this->failJob($job, $e);
     }
 }

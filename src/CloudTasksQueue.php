@@ -249,6 +249,7 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
     {
         $payload['internal'] = [
             'attempts' => $payload['internal']['attempts'] ?? 0,
+            'exceptions' => $payload['internal']['exceptions'] ?? 0,
         ];
 
         return $payload;
