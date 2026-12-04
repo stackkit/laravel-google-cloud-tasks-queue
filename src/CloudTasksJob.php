@@ -31,7 +31,9 @@ use Stackkit\LaravelGoogleCloudTasksQueue\Events\JobReleased;
  *      },
  *      internal?: array{
  *          attempts: int,
- *          errored?: bool
+ *          errored?: bool,
+ *          queue?: string,
+ *          connection?: ?string
  *      }
  *  }
  * @phpstan-type JobBeforeDispatch object{
