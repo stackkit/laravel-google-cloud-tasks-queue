@@ -16,3 +16,9 @@ parameters:
         - message: "#Function unserialize is unsafe to use#"
           identifier: theCodingMachineSafe.function
           path: src/CloudTasksQueue.php
+        - message: "#WorkerOptions::\\$backoff .* does not accept string#"
+          identifier: assign.propertyType
+          path: src/QueueWorkerOptions.php
+        - message: "#JobReleasedAfterException constructor invoked with 3 parameters#"
+          identifier: arguments.count
+          path: src/Worker.php

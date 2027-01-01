@@ -17,7 +17,7 @@ use Illuminate\Queue\Connectors\ConnectorInterface;
  *     app_engine_service?: string,
  *     handler?: string,
  *     service_account_email?: string,
- *     backoff?: int,
+ *     backoff?: int|string|array<int, int>,
  *     dispatch_deadline?: int,
  *     after_commit?: bool,
  *     cloud_run_job?: bool,
