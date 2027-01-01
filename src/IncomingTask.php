@@ -6,6 +6,7 @@ namespace Stackkit\LaravelGoogleCloudTasksQueue;
 
 use Error;
 use Exception;
+use Throwable;
 
 use function Safe\json_decode;
 
@@ -28,6 +29,11 @@ class IncomingTask
 
     /** @var list<string> */
     private array $reported = [];
+
+    /**
+     * @var ?JobCommand
+     */
+    private ?array $command = null;
 
     /**
      * @param  JobShape  $task
@@ -95,15 +101,22 @@ class IncomingTask
 
     public function shortTaskName(): string
     {
-        // When running via CLI (Cloud Run Job), use the task name passed to constructor
-        if ($this->taskName !== null) {
-            return $this->taskName;
-        }
-
-        // When running via HTTP, extract from headers
-        return request()->header('X-CloudTasks-TaskName')
-            ?? request()->header('X-AppEngine-TaskName')
+        return $this->taskName
+            ?? $this->taskNameFromRequest()
             ?? throw new Error('Unable to extract taskname from header');
+    }
+
+    public function hasValidTaskName(): bool
+    {
+        $name = $this->taskName ?? $this->taskNameFromRequest();
+
+        return filled($name) && ! str_contains($name, '/');
+    }
+
+    private function taskNameFromRequest(): ?string
+    {
+        return request()->header('X-CloudTasks-TaskName')
+            ?? request()->header('X-AppEngine-TaskName');
     }
 
     public function fullyQualifiedTaskName(): string
@@ -124,19 +137,58 @@ class IncomingTask
      */
     public function command(): array
     {
-        $command = $this->task['data']['command'];
+        return $this->command ??= $this->readCommand();
+    }
 
-        if (str_starts_with($command, 'O:')) {
-            // @phpstan-ignore-next-line
-            return (array) unserialize($command, ['allowed_classes' => false]);
+    /**
+     * @return JobCommand
+     */
+    private function readCommand(): array
+    {
+        try {
+            return $this->unserializedCommand();
+        } catch (Throwable) {
+            return [];
+        }
+    }
+
+    /**
+     * @return JobCommand
+     */
+    private function unserializedCommand(): array
+    {
+        $command = data_get($this->task, 'data.command');
+
+        return match (true) {
+            ! is_string($command) => [],
+            str_starts_with($command, 'O:') => $this->unserialized($command),
+            default => $this->decrypted($command),
+        };
+    }
+
+    /**
+     * @return JobCommand
+     */
+    private function decrypted(string $command): array
+    {
+        if (! app()->bound(Encrypter::class)) {
+            return [];
         }
 
-        if (app()->bound(Encrypter::class)) {
-            // @phpstan-ignore-next-line
-            return (array) unserialize(app(Encrypter::class)->decrypt($command));
+        return $this->unserialized(app(Encrypter::class)->decrypt($command));
+    }
+
+    /**
+     * @return JobCommand
+     */
+    private function unserialized(mixed $command): array
+    {
+        if (! is_string($command)) {
+            return [];
         }
 
-        return [];
+        // @phpstan-ignore-next-line
+        return (array) unserialize($command, ['allowed_classes' => false]);
     }
 
     /**
