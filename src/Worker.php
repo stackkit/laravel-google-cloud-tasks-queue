@@ -170,7 +170,7 @@ class Worker extends LaravelWorker
 
     private function onJobCrashed(CloudTasksJob $job, WorkerOptions $options, FatalError $error): void
     {
-        logger()->error($error->getMessage(), ['exception' => $error]);
+        rescue(fn () => logger()->error($error->getMessage(), ['exception' => $error]), report: false);
 
         rescue(
             fn () => $this->handleJobException($job->getConnectionName(), $job, $options, $error),
