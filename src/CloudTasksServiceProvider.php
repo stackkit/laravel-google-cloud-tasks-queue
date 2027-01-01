@@ -157,7 +157,7 @@ class CloudTasksServiceProvider extends LaravelServiceProvider
             }
 
             if ($event->ttl === null) {
-                ExpiringPauses::remove([$event->connection, $event->queue]);
+                rescue(fn () => ExpiringPauses::remove([$event->connection, $event->queue]));
             } else {
                 ExpiringPauses::add($event->connection, $event->queue);
             }
@@ -174,32 +174,17 @@ class CloudTasksServiceProvider extends LaravelServiceProvider
 
             $queue->resume($event->queue);
 
-            ExpiringPauses::forget([$event->connection, $event->queue]);
+            rescue(fn () => ExpiringPauses::forget([$event->connection, $event->queue]));
         });
 
         $events->listen('cache:clearing', fn () => ExpiringPauses::keepInMemory());
         $events->listen('cache:cleared', fn () => ExpiringPauses::putBack());
 
-        $this->app->booted(function () {
-            $this->callAfterResolving(Schedule::class, $this->scheduleResume(...));
+        $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
+            $schedule->call(fn () => ExpiringPauses::resumeExpired())
+                ->name('Resume Cloud Tasks queues after pauseFor')
+                ->everyMinute();
         });
-    }
-
-    private function scheduleResume(Schedule $schedule): void
-    {
-        if (! $this->hasCloudTasksConnection()) {
-            return;
-        }
-
-        $schedule->call(fn () => ExpiringPauses::resumeExpired())
-            ->name('Resume Cloud Tasks queues after pauseFor')
-            ->everyMinute();
-    }
-
-    private function hasCloudTasksConnection(): bool
-    {
-        return collect((array) config('queue.connections'))
-            ->contains('driver', 'cloudtasks');
     }
 
     private function registerCommands(): void

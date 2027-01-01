@@ -32,6 +32,10 @@ class ExpiringPauses
      */
     public static function remove(array $pause): void
     {
+        if (! self::isListed($pause)) {
+            return;
+        }
+
         self::oneAtATime(function () use ($pause) {
             self::save(self::allExcept($pause));
         });
@@ -42,6 +46,10 @@ class ExpiringPauses
      */
     public static function forget(array $pause): void
     {
+        if (! self::isListed($pause)) {
+            return;
+        }
+
         self::oneAtATime(function () use ($pause) {
             if (self::isPaused($pause)) {
                 return;
@@ -129,11 +137,19 @@ class ExpiringPauses
      */
     private static function hasExpired(array $pause): bool
     {
-        if (! in_array($pause, self::all(), true)) {
+        if (! self::isListed($pause)) {
             return false;
         }
 
         return ! self::isPaused($pause);
+    }
+
+    /**
+     * @param  array{string, string}  $pause
+     */
+    private static function isListed(array $pause): bool
+    {
+        return in_array($pause, self::all(), true);
     }
 
     /**

@@ -14,12 +14,13 @@ use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\Attributes\Test;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Process;
+use Tests\Support\StoreWithBrokenLocks;
 use Illuminate\Queue\Events\QueueResumed;
 use Illuminate\Support\Facades\Exceptions;
-use Illuminate\Console\Scheduling\Schedule;
 use Google\Cloud\Tasks\V2\Queue as CloudQueue;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApiFake;
+use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksConnector;
 
 class PauseResumeQueueTest extends TestCase
 {
@@ -155,6 +156,22 @@ class PauseResumeQueueTest extends TestCase
         Queue::pauseFor('my-cloudtasks-connection', 'barbequeue', 60);
         $this->travel(61)->seconds();
         $this->artisan('schedule:run');
+        CloudTasksApi::assertQueuePaused(self::QUEUE);
+        $this->travel(61)->seconds();
+
+        // Act
+        $this->artisan('schedule:run');
+
+        // Assert
+        CloudTasksApi::assertQueueNotPaused(self::QUEUE);
+    }
+
+    #[Test]
+    public function queue_paused_for_a_while_during_a_pause_for_good_resumes_later(): void
+    {
+        // Arrange
+        $this->pauseForAWhileDuringFirstPause();
+        Queue::pause('my-cloudtasks-connection', 'barbequeue');
         CloudTasksApi::assertQueuePaused(self::QUEUE);
         $this->travel(61)->seconds();
 
@@ -376,23 +393,64 @@ class PauseResumeQueueTest extends TestCase
     }
 
     #[Test]
-    public function app_with_a_cloud_tasks_connection_schedules_the_resume(): void
+    public function scheduled_resume_has_a_name(): void
     {
         $this->artisan('schedule:list')
             ->expectsOutputToContain('Resume Cloud Tasks queues after pauseFor');
     }
 
     #[Test]
-    public function app_without_a_cloud_tasks_connection_schedules_nothing(): void
+    public function queue_of_a_driver_with_another_name_resumes(): void
     {
         // Arrange
-        config(['queue.connections' => ['sync' => ['driver' => 'sync']]]);
+        $this->renameDriver('my-driver');
+        Queue::pauseFor('my-cloudtasks-connection', 'barbequeue', 60);
+        CloudTasksApi::assertQueuePaused(self::QUEUE);
+        $this->travel(61)->seconds();
 
         // Act
-        $schedule = app(Schedule::class);
+        $this->artisan('schedule:run');
 
         // Assert
-        $this->assertCount(0, $schedule->events());
+        CloudTasksApi::assertQueueNotPaused(self::QUEUE);
+    }
+
+    #[Test]
+    public function queue_can_be_paused_and_resumed_when_the_cache_locks_are_broken(): void
+    {
+        // Arrange
+        Exceptions::fake();
+        $this->useCacheStoreWithBrokenLocks();
+
+        // Act and assert
+        Queue::pause('my-cloudtasks-connection', 'barbequeue');
+        CloudTasksApi::assertQueuePaused(self::QUEUE);
+
+        Queue::resume('my-cloudtasks-connection', 'barbequeue');
+        CloudTasksApi::assertQueueNotPaused(self::QUEUE);
+
+        Exceptions::assertNothingReported();
+    }
+
+    #[Test]
+    public function queue_paused_for_a_while_can_be_paused_and_resumed_when_the_cache_locks_break(): void
+    {
+        // Arrange
+        Exceptions::fake();
+        $store = $this->useCacheStoreWithBrokenLocks();
+        $store->broken = false;
+        Queue::pauseFor('my-cloudtasks-connection', 'barbequeue', 60);
+        CloudTasksApi::resume(self::QUEUE);
+        $store->broken = true;
+
+        // Act and assert
+        Queue::pause('my-cloudtasks-connection', 'barbequeue');
+        CloudTasksApi::assertQueuePaused(self::QUEUE);
+
+        Queue::resume('my-cloudtasks-connection', 'barbequeue');
+        CloudTasksApi::assertQueueNotPaused(self::QUEUE);
+
+        Exceptions::assertReportedCount(2);
     }
 
     /**
@@ -424,6 +482,29 @@ class PauseResumeQueueTest extends TestCase
         ]);
     }
 
+    private function useCacheStoreWithBrokenLocks(): StoreWithBrokenLocks
+    {
+        $store = new StoreWithBrokenLocks;
+        Cache::extend('broken-locks', fn () => Cache::repository($store));
+
+        config([
+            'cache.stores.broken-locks' => ['driver' => 'broken-locks'],
+            'cache.default' => 'broken-locks',
+        ]);
+
+        return $store;
+    }
+
+    private function renameDriver(string $name): void
+    {
+        Queue::addConnector($name, fn () => new CloudTasksConnector);
+
+        config([
+            'queue.connections.my-cloudtasks-connection.driver' => $name,
+            'queue.connections.my-other-cloudtasks-connection.driver' => $name,
+        ]);
+    }
+
     private function useCacheStoreThatIsDown(): void
     {
         Cache::extend('down', fn () => Cache::repository(new StoreThatIsDown));
@@ -432,6 +513,25 @@ class PauseResumeQueueTest extends TestCase
             'cache.stores.down' => ['driver' => 'down'],
             'cache.default' => 'down',
         ]);
+    }
+
+    private function pauseForAWhileDuringFirstPause(): void
+    {
+        CloudTasksApi::swap(new class extends CloudTasksApiFake
+        {
+            private bool $pausedForAWhile = false;
+
+            public function pause(string $queue): CloudQueue
+            {
+                if (! $this->pausedForAWhile) {
+                    $this->pausedForAWhile = true;
+
+                    Queue::pauseFor('my-cloudtasks-connection', 'barbequeue', 60);
+                }
+
+                return parent::pause($queue);
+            }
+        });
     }
 
     private function pauseAgainDuringFirstResume(): void
