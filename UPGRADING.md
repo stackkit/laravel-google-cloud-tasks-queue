@@ -1,3 +1,31 @@
+# From 6.0 to 6.1
+
+## `TaskIncoming` listeners (Impact: medium)
+
+A `TaskIncoming` listener can stop a job. Only these errors still do that:
+
+- an HTTP error, such as `abort(403)`
+- an `AuthorizationException`, such as from `Gate::authorize()`
+- an `AuthenticationException`
+
+With any other exception, the package now reports the error and runs the job. Before, every exception stopped it.
+
+Does your listener guard the task handler with another exception? Use `abort()` instead:
+
+```php
+Event::listen(TaskIncoming::class, function () {
+    $tenant = Tenant::find(request()->header('X-Tenant'));
+
+    // Before
+    throw_unless($tenant, new UnknownTenant);
+
+    // After
+    abort_unless($tenant, 403);
+});
+```
+
+`findOrFail()` and `validate()` also throw another exception, so they do not stop the job any more.
+
 # From 4.x to 5.x
 
 The package drops support for Laravel 10 and adds support for Laravel 12.

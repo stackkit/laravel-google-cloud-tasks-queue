@@ -9,6 +9,7 @@ use Throwable;
 use Illuminate\Container\Container;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Auth\AuthenticationException;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Google\Cloud\Tasks\V2\Client\CloudTasksClient;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -75,8 +76,19 @@ class TaskHandler
             // the auth error and retries the task, as it does after an abort.
             abort(401, $e->getMessage());
         } catch (Throwable $e) {
-            report($e);
+            $this->reportOrLog($e);
         }
+    }
+
+    private function reportOrLog(Throwable $e): void
+    {
+        if (app(ExceptionHandler::class)->shouldReport($e)) {
+            report($e);
+
+            return;
+        }
+
+        logger()->error($e->getMessage(), ['exception' => $e]);
     }
 
     private function exists(IncomingTask $task): bool
