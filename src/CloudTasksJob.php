@@ -97,6 +97,8 @@ class CloudTasksJob extends LaravelJob implements JobContract
 
     public function release($delay = 0): void
     {
+        $delay = $this->secondsUntil($delay);
+
         parent::release($delay);
 
         $this->driver->release($this, $delay);
