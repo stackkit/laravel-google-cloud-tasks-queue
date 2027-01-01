@@ -108,9 +108,10 @@ class ErrorsWhileReadingTaskTest extends TestCase
     {
         // Arrange
         $job = $this->sent($this->dispatch(new EncryptedUserJob($this->createUser())), $legacy);
+        $users = DB::getQueryGrammar()->wrapTable('users');
         $queries = 0;
-        DB::listen(function ($query) use (&$queries) {
-            $queries += (int) str_contains($query->sql, 'from "users"');
+        DB::listen(function ($query) use ($users, &$queries) {
+            $queries += (int) str_contains($query->sql, 'from '.$users);
         });
 
         // Act
