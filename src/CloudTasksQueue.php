@@ -6,6 +6,7 @@ namespace Stackkit\LaravelGoogleCloudTasksQueue;
 
 use Closure;
 use Exception;
+use Throwable;
 use Illuminate\Support\Str;
 use Google\Protobuf\Duration;
 
@@ -209,7 +210,7 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
         /** @var JobShape $payload */
         $task = tap(new Task)->setName($this->taskName($queue, $payload['displayName']));
 
-        $payload = $this->enrichPayloadWithAttempts($payload);
+        $payload = $this->enrichPayloadWithInternals($payload, $queue);
 
         $this->addPayloadToTask($payload, $task, $job);
 
@@ -219,7 +220,7 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
         }
 
         $queueName = $this->client->queueName($this->config['project'], $this->config['location'], $queue);
-        CloudTasksApi::createTask($queueName, $task);
+        $this->createTask($queueName, $task);
 
         event(new TaskCreated($queue, $task));
 
@@ -234,9 +235,10 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
             $queueName,
             str($displayName)
                 ->afterLast('\\')
-                ->replaceMatches('![^-\pL\pN\s]+!u', '-')
-                ->replaceMatches('![-\s]+!u', '-')
+                ->ascii()
+                ->replaceMatches('![^A-Za-z0-9]+!', '-')
                 ->prepend(Str::random(self::TASK_NAME_PREFIX_LENGTH), '-')
+                ->take(500)
                 ->toString(),
         );
     }
@@ -245,11 +247,13 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
      * @param  JobShape  $payload
      * @return JobShape
      */
-    private function enrichPayloadWithAttempts(array $payload): array
+    private function enrichPayloadWithInternals(array $payload, string $queue): array
     {
         $payload['internal'] = [
             'attempts' => $payload['internal']['attempts'] ?? 0,
             'exceptions' => $payload['internal']['exceptions'] ?? 0,
+            'queue' => $queue,
+            'connection' => $this->getConnectionName(),
         ];
 
         return $payload;
@@ -264,14 +268,8 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
         $headers = $this->headers($payload);
 
         if (! empty($this->config['app_engine'])) {
-            $path = \Safe\parse_url(route('cloud-tasks.handle-task'), PHP_URL_PATH);
-
-            if (! is_string($path)) {
-                throw new Exception('Something went wrong parsing the route.');
-            }
-
             $appEngineRequest = new AppEngineHttpRequest;
-            $appEngineRequest->setRelativeUri($path);
+            $appEngineRequest->setRelativeUri($this->appEngineUri());
             $appEngineRequest->setHttpMethod(HttpMethod::POST);
             $appEngineRequest->setBody(json_encode($payload));
             $appEngineRequest->setHeaders($headers);
@@ -318,10 +316,6 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
             $token->setScope('https://www.googleapis.com/auth/cloud-platform');
             $httpRequest->setOAuthToken($token);
             $task->setHttpRequest($httpRequest);
-
-            if (! empty($this->config['dispatch_deadline'])) {
-                $task->setDispatchDeadline((new Duration)->setSeconds($this->config['dispatch_deadline']));
-            }
         } else {
             $httpRequest = new HttpRequest;
             $httpRequest->setUrl($this->getHandler($job));
@@ -333,13 +327,23 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
             $token->setServiceAccountEmail($this->config['service_account_email'] ?? '');
             $httpRequest->setOidcToken($token);
             $task->setHttpRequest($httpRequest);
-
-            if (! empty($this->config['dispatch_deadline'])) {
-                $task->setDispatchDeadline((new Duration)->setSeconds($this->config['dispatch_deadline']));
-            }
         }
 
-        return $task;
+        return $this->withDispatchDeadline($task);
+    }
+
+    private function appEngineUri(): string
+    {
+        return '/'.ltrim(config()->string('cloud-tasks.uri'), '/');
+    }
+
+    private function withDispatchDeadline(Task $task): Task
+    {
+        if (empty($this->config['dispatch_deadline'])) {
+            return $task;
+        }
+
+        return $task->setDispatchDeadline((new Duration)->setSeconds($this->config['dispatch_deadline']));
     }
 
     public function pop($queue = null)
@@ -353,6 +357,9 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
         // Job deletion will be handled by Cloud Tasks.
     }
 
+    // Apps may override this method with an int delay, so we keep the int here.
+    // The job turns any delay Laravel allows into seconds before it calls us,
+    // which means a wider type would only break those apps on an update.
     public function release(CloudTasksJob $job, int $delay = 0): void
     {
         $this->pushRaw(
@@ -444,31 +451,74 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
      */
     private function getCloudRunJobEnvVars(string $encodedPayload, string $taskName): array
     {
-        $disk = $this->config['payload_disk'] ?? null;
-        $threshold = $this->config['payload_threshold'] ?? 10240; // 10KB default
-
-        $envVars = [
+        return [
             ['name' => 'CLOUD_TASKS_TASK_NAME', 'value' => $taskName],
+            $this->payloadEnvVar($encodedPayload, $taskName),
         ];
+    }
 
-        // If no disk configured or payload is below threshold, pass payload directly
-        if ($disk === null || strlen($encodedPayload) <= $threshold) {
-            $envVars[] = ['name' => 'CLOUD_TASKS_PAYLOAD', 'value' => $encodedPayload];
+    /**
+     * @return array{name: string, value: string}
+     */
+    private function payloadEnvVar(string $encodedPayload, string $taskName): array
+    {
+        $disk = $this->config['payload_disk'] ?? null;
 
-            return $envVars;
+        if ($disk !== null && strlen($encodedPayload) > ($this->config['payload_threshold'] ?? 10240)) {
+            return ['name' => 'CLOUD_TASKS_PAYLOAD_PATH', 'value' => $this->storePayload($disk, $encodedPayload, $taskName)];
         }
 
-        // Store payload in configured disk and pass path instead
+        // We send the payload inline whatever its size, since Google does not
+        // say its limit applies to a Cloud Run Job override. If Google ever
+        // rejects a large payload, the error shows when it is dispatched.
+        return ['name' => 'CLOUD_TASKS_PAYLOAD', 'value' => $encodedPayload];
+    }
+
+    private function storePayload(string $disk, string $encodedPayload, string $taskName): string
+    {
         $prefix = $this->config['payload_prefix'] ?? 'cloud-tasks-payloads';
-        $timestamp = now()->format('Y-m-d_H:i:s.v');
-        $path = sprintf('%s/%s_%s.json', $prefix, $timestamp, $taskName);
+        $path = sprintf('%s/%s_%s.json', $prefix, now()->format('Y-m-d_H:i:s.v'), $taskName);
 
         Storage::disk($disk)->put($path, $encodedPayload);
 
-        // Set the path env var for large payloads
-        $envVars[] = ['name' => 'CLOUD_TASKS_PAYLOAD_PATH', 'value' => $disk.':'.$path];
+        return $disk.':'.$path;
+    }
 
-        return $envVars;
+    private function createTask(string $queueName, Task $task): void
+    {
+        try {
+            CloudTasksApi::createTask($queueName, $task);
+        } catch (Throwable $e) {
+            $this->forgetPayloadFileOf($task);
+
+            throw $e;
+        }
+    }
+
+    private function forgetPayloadFileOf(Task $task): void
+    {
+        $location = $this->payloadLocationOf($task);
+
+        if ($location === null) {
+            return;
+        }
+
+        [$disk, $path] = explode(':', $location, 2);
+
+        Storage::disk($disk)->delete($path);
+    }
+
+    private function payloadLocationOf(Task $task): ?string
+    {
+        if (empty($this->config['cloud_run_job'])) {
+            return null;
+        }
+
+        /** @var array{overrides: array{containerOverrides: array<int, array{env: array<int, array{name: string, value: string}>}>}} $body */
+        $body = json_decode($task->getHttpRequest()?->getBody() ?? '', true);
+
+        return collect($body['overrides']['containerOverrides'][0]['env'])
+            ->firstWhere('name', 'CLOUD_TASKS_PAYLOAD_PATH')['value'] ?? null;
     }
 
     public function pause(string $queue): void

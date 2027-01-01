@@ -8,11 +8,12 @@ use Throwable;
 
 use function Safe\set_time_limit;
 
+use Illuminate\Contracts\Queue\Job;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Queue\Events\JobTimedOut;
 use Illuminate\Queue\Worker as LaravelWorker;
-use Illuminate\Contracts\Debug\ExceptionHandler;
 use Symfony\Component\ErrorHandler\Error\FatalError;
+use Illuminate\Queue\Events\JobReleasedAfterException;
 
 /**
  * Custom worker class to handle specific requirements for Google Cloud Tasks.
@@ -28,28 +29,103 @@ use Symfony\Component\ErrorHandler\Error\FatalError;
  */
 class Worker extends LaravelWorker
 {
+    private ?CloudTasksJob $job = null;
+
+    private WorkerOptions $options;
+
+    private bool $listensForTimeouts = false;
+
     public function process($connectionName, $job, WorkerOptions $options): void
     {
         assert($job instanceof CloudTasksJob);
 
         set_time_limit(max($this->timeoutForJob($job, $options), 0));
 
-        app(ExceptionHandler::class)->reportable(
-            fn (FatalError $error) => $this->onFatalError($error, $job, $options)
-        );
+        $this->listenForTimeouts();
 
-        parent::process($connectionName, $job, $options);
+        [$this->job, $this->options] = [$job, $options];
+
+        try {
+            parent::process($connectionName, $job, $options);
+        } finally {
+            $this->job = null;
+        }
     }
 
-    private function onFatalError(FatalError $error, CloudTasksJob $job, WorkerOptions $options): bool
+    // Laravel announces the release in the same finally block that releases the job.
+    // Our release fails the job instead of throwing when Cloud Tasks refuses it,
+    // so we copy this method to announce only a release that really happened.
+    protected function handleJobException($connectionName, $job, WorkerOptions $options, Throwable $e)
     {
-        if (fnmatch('Maximum execution time * exceeded', $error->getMessage())) {
-            $this->onJobTimedOut($job, $options);
+        try {
+            if (! $job->hasFailed()) {
+                $this->markJobAsFailedIfWillExceedMaxAttempts($connectionName, $job, (int) $options->maxTries, $e);
+                $this->markJobAsFailedIfWillExceedMaxExceptions($connectionName, $job, $e);
+            }
 
-            return false;
+            $this->raiseExceptionOccurredJobEvent($connectionName, $job, $e);
+        } finally {
+            $this->releaseAfterException($connectionName, $job, $options);
         }
 
-        return true;
+        throw $e;
+    }
+
+    private function releaseAfterException(string $connectionName, Job $job, WorkerOptions $options): void
+    {
+        if ($job->isDeleted() || $job->isReleased() || $job->hasFailed()) {
+            return;
+        }
+
+        $job->release($backoff = $this->calculateBackoff($job, $options));
+
+        // A failed release has failed the job, and Laravel's own drivers would have
+        // thrown before this event. We return early, so listeners only hear that
+        // the job failed and never about a release that did not happen.
+        if ($job->hasFailed()) {
+            return;
+        }
+
+        $this->events->dispatch(new JobReleasedAfterException($connectionName, $job, $backoff));
+    }
+
+    private function listenForTimeouts(): void
+    {
+        if ($this->listensForTimeouts) {
+            return;
+        }
+
+        $this->exceptions->reportable(fn (FatalError $error) => $this->onFatalError($error));
+
+        $this->listensForTimeouts = true;
+    }
+
+    private function onFatalError(FatalError $error): ?bool
+    {
+        // A timeout still leaves us enough memory to fail or release the job here.
+        // Any other fatal error, like running out of memory, leaves too little,
+        // so it ends in a 500 and the task handler counts the retry instead.
+        if (! $this->job || ! $this->isTimeout($error)) {
+            return null;
+        }
+
+        $this->onJobTimedOut($this->job, $this->options);
+
+        $this->exitSuccessfully();
+
+        return false;
+    }
+
+    private function isTimeout(FatalError $error): bool
+    {
+        return fnmatch('Maximum execution time * exceeded', $error->getMessage());
+    }
+
+    protected function exitSuccessfully(): void
+    {
+        response()->noContent()->send();
+
+        exit(0);
     }
 
     private function onJobTimedOut(CloudTasksJob $job, WorkerOptions $options): void

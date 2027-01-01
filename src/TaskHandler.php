@@ -5,10 +5,14 @@ declare(strict_types=1);
 namespace Stackkit\LaravelGoogleCloudTasksQueue;
 
 use Exception;
+use Throwable;
 use Illuminate\Container\Container;
 use Illuminate\Queue\WorkerOptions;
+use Illuminate\Auth\AuthenticationException;
 use Google\Cloud\Tasks\V2\Client\CloudTasksClient;
+use Illuminate\Auth\Access\AuthorizationException;
 use Stackkit\LaravelGoogleCloudTasksQueue\Events\TaskIncoming;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 /**
  * @phpstan-import-type QueueConfig from CloudTasksConnector
@@ -27,17 +31,11 @@ class TaskHandler
 
     public function handle(?string $task = null): void
     {
-        try {
-            $task = IncomingTask::fromJson($task ?: request()->getContent());
-        } catch (Exception $e) {
-            abort(422, $e->getMessage());
-        }
+        $task = $this->incomingTask($task);
 
-        event(new TaskIncoming($task));
+        $this->announce($task);
 
-        if (! CloudTasksApi::exists($task->fullyQualifiedTaskName())) {
-            abort(404);
-        }
+        abort_unless($this->exists($task), 404);
 
         /** @var QueueConfig $config */
         $config = config('queue.connections.'.$task->connection());
@@ -52,6 +50,40 @@ class TaskHandler
         rescue(fn () => $this->run($task));
     }
 
+    private function incomingTask(?string $task): IncomingTask
+    {
+        try {
+            return IncomingTask::fromJson($task ?: request()->getContent());
+        } catch (Exception $e) {
+            abort(422, $e->getMessage());
+        }
+    }
+
+    private function announce(IncomingTask $task): void
+    {
+        try {
+            event(new TaskIncoming($task));
+        } catch (HttpExceptionInterface|AuthorizationException $e) {
+            // A listener may guard the handler with a gate or an abort, so we let
+            // these errors stop the job. Laravel renders an authorization error
+            // as a 403, or with the status that its gate response asked for.
+            throw $e;
+        } catch (AuthenticationException $e) {
+            // Laravel would redirect a guest to a login route, which a task handler
+            // does not have. We answer a plain 401 instead, so Cloud Tasks sees
+            // the auth error and retries the task, as it does after an abort.
+            abort(401, $e->getMessage());
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    private function exists(IncomingTask $task): bool
+    {
+        return $task->hasValidTaskName()
+            && CloudTasksApi::exists($task->fullyQualifiedTaskName());
+    }
+
     private function run(IncomingTask $task): void
     {
         $queue = tap(new CloudTasksQueue($this->config, $this->client))->setConnectionName($task->connection());
@@ -64,7 +96,7 @@ class TaskHandler
             queue: $task->queue(),
         );
 
-        $job->setAttempts($job->attempts() + 1);
+        $job->setAttempts($job->attempts() + 1 + $this->cloudTasksRetries());
 
         /** @var Worker $worker */
         $worker = app('cloud-tasks.worker');
@@ -76,14 +108,14 @@ class TaskHandler
         );
     }
 
+    private function cloudTasksRetries(): int
+    {
+        return (int) (request()->header('X-CloudTasks-TaskRetryCount')
+            ?? request()->header('X-AppEngine-TaskRetryCount'));
+    }
+
     public function getWorkerOptions(): WorkerOptions
     {
-        $options = new WorkerOptions;
-
-        if (isset($this->config['backoff'])) {
-            $options->backoff = $this->config['backoff'];
-        }
-
-        return $options;
+        return QueueWorkerOptions::fromConfig($this->config);
     }
 }
