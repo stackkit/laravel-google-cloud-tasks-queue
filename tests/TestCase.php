@@ -9,6 +9,7 @@ use Tests\Support\DispatchedJob;
 use Illuminate\Support\Facades\Event;
 use Tests\Support\WorkerThatStaysAlive;
 use Illuminate\Contracts\Debug\ExceptionHandler;
+use Stackkit\LaravelGoogleCloudTasksQueue\Worker;
 use Google\Cloud\Tasks\V2\Client\CloudTasksClient;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Stackkit\LaravelGoogleCloudTasksQueue\Events\TaskCreated;
@@ -130,7 +131,18 @@ class TestCase extends \Orchestra\Testbench\TestCase
 
     protected function workerThatStaysAlive(): WorkerThatStaysAlive
     {
-        return $this->app->instance('cloud-tasks.worker', new WorkerThatStaysAlive(
+        return $this->useWorker(WorkerThatStaysAlive::class);
+    }
+
+    /**
+     * @template T of Worker
+     *
+     * @param  class-string<T>  $worker
+     * @return T
+     */
+    protected function useWorker(string $worker): Worker
+    {
+        return $this->app->instance('cloud-tasks.worker', new $worker(
             $this->app['queue'],
             $this->app['events'],
             $this->app[ExceptionHandler::class],
