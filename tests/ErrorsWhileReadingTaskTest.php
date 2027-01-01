@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests;
 
 use Override;
+use Exception;
 use RuntimeException;
 use Tests\Support\User;
 use Tests\Support\JobOutput;
@@ -19,11 +20,12 @@ use Illuminate\Testing\TestResponse;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\Attributes\Test;
-use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Log\Events\MessageLogged;
 use PHPUnit\Framework\Attributes\TestWith;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Stackkit\LaravelGoogleCloudTasksQueue\IncomingTask;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 use Stackkit\LaravelGoogleCloudTasksQueue\Events\TaskIncoming;
 
@@ -138,12 +140,17 @@ class ErrorsWhileReadingTaskTest extends TestCase
     }
 
     #[Test]
-    public function a_throwing_task_incoming_listener_does_not_lose_the_job(): void
+    #[TestWith([new RuntimeException('listener failed')], 'an error Laravel reports')]
+    #[TestWith([new ModelNotFoundException], 'an error Laravel never reports')]
+    public function a_throwing_task_incoming_listener_does_not_lose_the_job(Exception $error): void
     {
         // Arrange
         $job = $this->dispatch(new SimpleJob);
-        Exceptions::fake();
-        Event::listen(TaskIncoming::class, fn () => throw new RuntimeException('listener failed'));
+        $logged = [];
+        Event::listen(function (MessageLogged $event) use (&$logged) {
+            $logged[] = $event->context['exception'] ?? null;
+        });
+        Event::listen(TaskIncoming::class, fn () => throw $error);
 
         // Act
         $response = $this->handleTask($job);
@@ -151,7 +158,7 @@ class ErrorsWhileReadingTaskTest extends TestCase
         // Assert
         $response->assertOk();
         Event::assertDispatched(fn (JobOutput $event) => $event->output === 'SimpleJob:success');
-        Exceptions::assertReported(RuntimeException::class);
+        $this->assertSame([$error], $logged);
     }
 
     #[Test]
