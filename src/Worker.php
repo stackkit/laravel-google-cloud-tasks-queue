@@ -6,8 +6,10 @@ namespace Stackkit\LaravelGoogleCloudTasksQueue;
 
 use Throwable;
 
+use function Safe\ini_set;
 use function Safe\set_time_limit;
 
+use Illuminate\Support\Facades\DB;
 use Illuminate\Contracts\Queue\Job;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Queue\Events\JobTimedOut;
@@ -33,7 +35,7 @@ class Worker extends LaravelWorker
 
     private WorkerOptions $options;
 
-    private bool $listensForTimeouts = false;
+    private bool $listensForFatalErrors = false;
 
     public function process($connectionName, $job, WorkerOptions $options): void
     {
@@ -41,7 +43,7 @@ class Worker extends LaravelWorker
 
         set_time_limit(max($this->timeoutForJob($job, $options), 0));
 
-        $this->listenForTimeouts();
+        $this->listenForFatalErrors();
 
         [$this->job, $this->options] = [$job, $options];
 
@@ -89,31 +91,43 @@ class Worker extends LaravelWorker
         $this->events->dispatch(new JobReleasedAfterException($connectionName, $job, $backoff));
     }
 
-    private function listenForTimeouts(): void
+    private function listenForFatalErrors(): void
     {
-        if ($this->listensForTimeouts) {
+        if ($this->listensForFatalErrors) {
             return;
         }
 
         $this->exceptions->reportable(fn (FatalError $error) => $this->onFatalError($error));
 
-        $this->listensForTimeouts = true;
+        $this->listensForFatalErrors = true;
     }
 
     private function onFatalError(FatalError $error): ?bool
     {
-        // A timeout still leaves us enough memory to fail or release the job here.
-        // Any other fatal error, like running out of memory, leaves too little,
-        // so it ends in a 500 and the task handler counts the retry instead.
-        if (! $this->job || ! $this->isTimeout($error)) {
+        if (! $this->job) {
             return null;
         }
 
-        $this->onJobTimedOut($this->job, $this->options);
+        rescue(fn () => ini_set('memory_limit', '-1'), report: false);
+
+        $this->rollBackOpenTransactions();
+
+        if ($this->isTimeout($error)) {
+            $this->onJobTimedOut($this->job, $this->options);
+        } else {
+            $this->onJobCrashed($this->job, $this->options, $error);
+        }
 
         $this->exitSuccessfully();
 
         return false;
+    }
+
+    private function rollBackOpenTransactions(): void
+    {
+        foreach (DB::getConnections() as $connection) {
+            rescue(fn () => $connection->rollBack(0));
+        }
     }
 
     private function isTimeout(FatalError $error): bool
@@ -149,6 +163,16 @@ class Worker extends LaravelWorker
         if (! $job->isDeleted() && ! $job->isReleased() && ! $job->hasFailed()) {
             $job->release($this->calculateBackoff($job, $options));
         }
+    }
+
+    private function onJobCrashed(CloudTasksJob $job, WorkerOptions $options, FatalError $error): void
+    {
+        logger()->error($error->getMessage(), ['exception' => $error]);
+
+        rescue(
+            fn () => $this->handleJobException($job->getConnectionName(), $job, $options, $error),
+            report: fn (Throwable $e) => $e !== $error,
+        );
     }
 
     protected function markJobAsFailedIfWillExceedMaxExceptions($connectionName, $job, Throwable $e): void

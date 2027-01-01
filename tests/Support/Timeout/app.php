@@ -12,6 +12,10 @@ require __DIR__.'/../../../vendor/autoload.php';
 $app = Application::create(options: ['extra' => ['providers' => [CloudTasksServiceProvider::class]]]);
 
 config([
+    'database.default' => 'testbench',
+    'database.connections.testbench' => require __DIR__.'/../database.php',
+    'queue.failed.driver' => 'database-uuids',
+    'queue.failed.database' => 'testbench',
     'queue.default' => 'my-cloudtasks-connection',
     'queue.connections.my-cloudtasks-connection' => [
         'driver' => 'cloudtasks',

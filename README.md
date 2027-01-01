@@ -339,7 +339,9 @@ Cloud Tasks has its own retry configuration options like:
 - Min/max backoff  
 - Max doublings
 
-These are ignored by this package. Instead, you can configure retry behavior directly in Laravel.
+You configure the retries of a job in Laravel, with `$tries` and `$backoff`. The options of Cloud Tasks only apply when your app does not answer, or answers with an error before the job starts. These deliveries do not use up a try.
+
+A job that runs out of PHP memory fails or is released like any other job. When the whole process or container is killed, the package cannot count the attempt, and Cloud Tasks repeats the task until the limits of the queue. To prevent that, keep PHP's `memory_limit` below the memory of your container.
 
 `Queue::pause()` and `queue:pause` pause the Cloud Tasks queue itself. `Queue::pauseFor()` resumes it through Laravel's scheduler, within a minute after the time ends, so it needs `schedule:run` to be running.
 

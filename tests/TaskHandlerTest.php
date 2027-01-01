@@ -10,6 +10,8 @@ use Tests\Support\SimpleJob;
 use Tests\Support\FailingJob;
 use Tests\Support\EncryptedJob;
 use Tests\Support\DispatchedJob;
+use Tests\Support\JobThatCrashes;
+use Illuminate\Support\Facades\DB;
 use Tests\Support\JobThatTimesOut;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Facades\Cache;
@@ -102,46 +104,47 @@ class TaskHandlerTest extends TestCase
     }
 
     #[Test]
-    public function a_cloud_tasks_retry_after_a_crash_counts_as_an_attempt()
+    #[TestWith(['http', 'CLOUDTASKS'])]
+    #[TestWith(['appengine', 'APPENGINE'])]
+    public function a_job_runs_when_earlier_deliveries_did_not_reach_it(string $taskType, string $header): void
     {
         // Arrange
-        $dispatched = $this->dispatch(new FailingJob);
+        Event::fake(JobOutput::class);
+        $this->withTaskType($taskType);
+        $dispatched = $this->dispatch(new SimpleJob);
 
         // Act
         $this->call(
             method: 'POST',
             uri: route('cloud-tasks.handle-task'),
             server: [
-                'HTTP_X_CLOUDTASKS_TASKNAME' => (string) str($dispatched->task->getName())->after('/tasks/'),
-                'HTTP_X_CLOUDTASKS_TASKRETRYCOUNT' => '2',
+                "HTTP_X_{$header}_TASKNAME" => (string) str($dispatched->task->getName())->after('/tasks/'),
+                "HTTP_X_{$header}_TASKRETRYCOUNT" => '3',
             ],
             content: $dispatched->payload,
         );
 
         // Assert
-        $this->assertDatabaseCount('failed_jobs', 1);
+        Event::assertDispatched(JobOutput::class);
+        $this->assertDatabaseCount('failed_jobs', 0);
     }
 
     #[Test]
-    public function an_app_engine_retry_after_a_crash_counts_as_an_attempt()
+    public function a_job_that_crashes_php_fails_after_its_tries(): void
     {
         // Arrange
-        $this->withTaskType('appengine');
-        $dispatched = $this->dispatch(new FailingJob);
+        $this->workerThatStaysAlive();
+        $job = $this->dispatch(new JobThatCrashes);
 
         // Act
-        $this->call(
-            method: 'POST',
-            uri: route('cloud-tasks.handle-task'),
-            server: [
-                'HTTP_X_APPENGINE_TASKNAME' => (string) str($dispatched->task->getName())->after('/tasks/'),
-                'HTTP_X_APPENGINE_TASKRETRYCOUNT' => '2',
-            ],
-            content: $dispatched->payload,
-        );
+        $second = $job->runAndGetReleasedJob();
+        $third = $second->runAndGetReleasedJob();
+        $failedBeforeLastTry = DB::table('failed_jobs')->count();
+        $third->run();
 
         // Assert
-        $this->assertDatabaseCount('failed_jobs', 1);
+        $this->assertSame([0, 1], [$failedBeforeLastTry, DB::table('failed_jobs')->count()]);
+        $this->assertCount(3, $this->createdTasks);
     }
 
     #[Test]

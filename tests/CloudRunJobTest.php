@@ -12,6 +12,7 @@ use Tests\Support\SimpleJob;
 use Tests\Support\FailingJob;
 use Google\Cloud\Tasks\V2\Task;
 use Tests\Support\EncryptedJob;
+use Tests\Support\JobThatCrashes;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Queue\WorkerOptions;
 use Google\Cloud\Tasks\V2\HttpMethod;
@@ -632,6 +633,26 @@ class CloudRunJobTest extends TestCase
 
         // Assert
         $this->assertSame([], $filesAfterTimeout);
+    }
+
+    #[Test]
+    public function payload_file_of_a_job_that_crashes_php_is_replaced_by_the_new_one(): void
+    {
+        // Arrange
+        $this->workerThatStaysAlive();
+        $this->storePayloadsOnDisk();
+        $this->dispatch(new JobThatCrashes);
+        $filesAfterCrash = null;
+        Event::listen(JobProcessed::class, function () use (&$filesAfterCrash) {
+            $filesAfterCrash = $this->payloadFiles();
+        });
+
+        // Act
+        $this->runLastTask();
+
+        // Assert
+        $this->assertCount(1, $filesAfterCrash);
+        $this->assertSame('local:'.$filesAfterCrash[0], $this->lastTaskEnv()['CLOUD_TASKS_PAYLOAD_PATH']);
     }
 
     #[Test]
