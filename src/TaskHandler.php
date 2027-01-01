@@ -14,6 +14,7 @@ use UnexpectedValueException;
 use stdClass;
 
 use function Safe\json_decode;
+use function Safe\preg_match;
 
 class TaskHandler
 {
@@ -128,13 +129,19 @@ class TaskHandler
     {
         $job = new CloudTasksJob($task, $this->queue);
 
+        $queueName = $job->getQueue() ?: $this->config['queue'];
+        $taskName = request()->header('X-CloudTasks-TaskName') ?? request()->header('X-AppEngine-TaskName');
+
+        $this->ensureValidName((string) $queueName);
+        $this->ensureValidName((string) $taskName);
+
         $this->loadQueueRetryConfig($job);
 
         $fullTaskName = $this->client->taskName(
             $this->config['project'],
             $this->config['location'],
-            $job->getQueue() ?: $this->config['queue'],
-            request()->header('X-CloudTasks-TaskName') ?? request()->header('X-AppEngine-TaskName'),
+            $queueName,
+            $taskName,
         );
 
         try {
@@ -169,6 +176,11 @@ class TaskHandler
         $job->setAttempts($job->attempts() + 1);
 
         app('queue.worker')->process($this->config['connection'], $job, $this->getWorkerOptions());
+    }
+
+    private function ensureValidName(string $name): void
+    {
+        abort_unless(preg_match('/^[A-Za-z0-9_-]+$/D', $name) === 1, 422);
     }
 
     private function loadQueueRetryConfig(CloudTasksJob $job): void
