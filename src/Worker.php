@@ -176,17 +176,7 @@ class Worker extends LaravelWorker
     private function onJobTimedOut(CloudTasksJob $job, WorkerOptions $options): void
     {
         try {
-            $this->markJobAsFailedIfWillExceedMaxAttempts(
-                $job->getConnectionName(), $job, (int) $options->maxTries, $e = $this->timeoutExceededException($job)
-            );
-
-            $this->markJobAsFailedIfWillExceedMaxExceptions(
-                $job->getConnectionName(), $job, $e
-            );
-
-            $this->markJobAsFailedIfItShouldFailOnTimeout(
-                $job->getConnectionName(), $job, $e
-            );
+            rescue(fn () => $this->failTimedOutJob($job, $options));
 
             $this->events->dispatch(new JobTimedOut(
                 $job->getConnectionName(), $job
@@ -197,6 +187,21 @@ class Worker extends LaravelWorker
                 $job->release($this->calculateBackoff($job, $options));
             }
         }
+    }
+
+    private function failTimedOutJob(CloudTasksJob $job, WorkerOptions $options): void
+    {
+        $this->markJobAsFailedIfWillExceedMaxAttempts(
+            $job->getConnectionName(), $job, (int) $options->maxTries, $e = $this->timeoutExceededException($job)
+        );
+
+        $this->markJobAsFailedIfWillExceedMaxExceptions(
+            $job->getConnectionName(), $job, $e
+        );
+
+        $this->markJobAsFailedIfItShouldFailOnTimeout(
+            $job->getConnectionName(), $job, $e
+        );
     }
 
     private function onJobCrashed(CloudTasksJob $job, WorkerOptions $options, FatalError $error): void

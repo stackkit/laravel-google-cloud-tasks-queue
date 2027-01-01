@@ -12,6 +12,7 @@ use function Safe\base64_decode;
 use Illuminate\Container\Container;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Queue\Events\JobTimedOut;
 use Illuminate\Queue\Events\JobExceptionOccurred;
@@ -202,7 +203,7 @@ class WorkCloudRunJob extends Command
 
     private function forgetPayloadFileOnCrash(): void
     {
-        Event::listen(function (JobExceptionOccurred $event) {
+        Event::listen(function (JobExceptionOccurred|JobFailed $event) {
             if ($event->exception instanceof FatalError) {
                 $this->forgetPayloadFile();
             }

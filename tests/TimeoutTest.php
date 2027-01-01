@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Http;
 use Tests\Support\JobThatRunsTooLong;
 use PHPUnit\Framework\Attributes\Test;
 use Symfony\Component\Process\Process;
+use Illuminate\Support\Facades\Storage;
 use Tests\Support\JobThatRunsOutOfMemory;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Support\JobThatRunsOutOfMemoryRowByRow;
@@ -21,6 +22,7 @@ use Tests\Support\JobThatRunsOutOfMemoryWithABrokenLog;
 use Tests\Support\JobThatTimesOutWithShutdownFunctions;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 use Tests\Support\JobThatTimesOutWithABrokenFailedMethod;
+use Tests\Support\JobThatRunsOutOfMemoryWithABrokenFailedMethod;
 
 class TimeoutTest extends TestCase
 {
@@ -130,6 +132,28 @@ class TimeoutTest extends TestCase
 
         // Assert
         $this->assertSame(0, $command->getExitCode(), $command->getOutput().$command->getErrorOutput());
+        $this->assertDatabaseCount('failed_jobs', 1);
+    }
+
+    #[Test]
+    #[TestWith([new JobThatTimesOutWithABrokenFailedMethod], 'timeout')]
+    #[TestWith([new JobThatRunsOutOfMemoryWithABrokenFailedMethod], 'out of memory')]
+    public function the_payload_file_is_deleted_when_the_failed_method_throws(BaseJob $job): void
+    {
+        // Arrange
+        $this->setConfigValue('cloud_run_job', true);
+        $this->setConfigValue('cloud_run_job_name', 'my-worker-job');
+        $this->setConfigValue('payload_disk', 'local');
+        $this->setConfigValue('payload_threshold', 1);
+        $dispatched = $this->dispatch($job);
+        $file = str($this->envOf($dispatched)['CLOUD_TASKS_PAYLOAD_PATH'])->after(':')->toString();
+        $existed = Storage::disk('local')->exists($file);
+
+        // Act
+        $this->command($dispatched)->run();
+
+        // Assert
+        $this->assertSame([true, false], [$existed, Storage::disk('local')->exists($file)]);
         $this->assertDatabaseCount('failed_jobs', 1);
     }
 
