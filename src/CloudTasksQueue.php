@@ -408,11 +408,13 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
 
         $handler = rtrim($this->config['handler'], '/');
 
-        if (str_ends_with($handler, '/'.config()->string('cloud-tasks.uri'))) {
+        $uri = trim(config()->string('cloud-tasks.uri'), '/');
+
+        if (str_ends_with($handler, '/'.$uri)) {
             return $handler;
         }
 
-        return $handler.'/'.config()->string('cloud-tasks.uri');
+        return $handler.'/'.$uri;
     }
 
     /**
