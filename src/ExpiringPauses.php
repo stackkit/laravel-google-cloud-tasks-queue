@@ -7,7 +7,6 @@ namespace Stackkit\LaravelGoogleCloudTasksQueue;
 use Closure;
 use Throwable;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Queue;
 use Illuminate\Contracts\Cache\LockProvider;
 
 class ExpiringPauses
@@ -57,7 +56,7 @@ class ExpiringPauses
     private static function forget(array $pause): void
     {
         self::oneAtATime(function () use ($pause) {
-            if (Queue::isPaused(...$pause)) {
+            if (self::isPaused($pause)) {
                 return;
             }
 
@@ -94,6 +93,20 @@ class ExpiringPauses
             self::all(),
             fn (array $other) => $other !== $pause,
         ));
+    }
+
+    /**
+     * @param  array{string, string}  $pause
+     */
+    private static function isPaused(array $pause): bool
+    {
+        $manager = self::manager();
+
+        if (! method_exists($manager, 'isPaused')) {
+            return false;
+        }
+
+        return $manager->isPaused(...$pause);
     }
 
     private static function manager(): object
