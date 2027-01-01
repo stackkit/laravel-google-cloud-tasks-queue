@@ -7,7 +7,6 @@ use Firebase\JWT\JWT;
 use Google\ApiCore\ApiException;
 use Google\Cloud\Tasks\V2\CloudTasksClient;
 use Google\Cloud\Tasks\V2\Task;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Queue\Events\JobReleasedAfterException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -17,8 +16,6 @@ use Stackkit\LaravelGoogleCloudTasksQueue\TaskHandler;
 
 class TestCase extends \Orchestra\Testbench\TestCase
 {
-    use DatabaseTransactions;
-
     /**
      * @var \Mockery\Mock|CloudTasksClient $client
      */
