@@ -13,3 +13,6 @@ parameters:
         - "/dispatchAfterCommit with no type specified/"
         - message: "#Illuminate\\\\Queue\\\\Events\\\\Queue(Paused|Resumed)#"
           identifier: class.notFound
+        - message: "#WorkerOptions::\\$backoff .* does not accept string#"
+          identifier: assign.propertyType
+          path: src/QueueWorkerOptions.php
