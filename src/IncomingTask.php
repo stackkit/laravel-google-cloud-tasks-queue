@@ -10,6 +10,7 @@ use Illuminate\Contracts\Encryption\Encrypter;
 use Safe\Exceptions\JsonException;
 
 use function Safe\json_decode;
+use function Safe\preg_match;
 
 class IncomingTask
 {
@@ -61,13 +62,19 @@ class IncomingTask
 
     public function fullyQualifiedTaskName(): string
     {
+        $queue = $this->queue();
+        $task = $this->shortTaskName();
+
+        $this->ensureValidName($queue);
+        $this->ensureValidName($task);
+
         $config = config('queue.connections.'.$this->connection());
 
         return CloudTasksClient::taskName(
             project: $config['project'],
             location: $config['location'],
-            queue: $this->queue(),
-            task: $this->shortTaskName(),
+            queue: $queue,
+            task: $task,
         );
     }
 
@@ -89,5 +96,10 @@ class IncomingTask
     public function toArray(): array
     {
         return $this->task;
+    }
+
+    private function ensureValidName(string $name): void
+    {
+        abort_unless(preg_match('/^[A-Za-z0-9_-]+$/D', $name) === 1, 422);
     }
 }

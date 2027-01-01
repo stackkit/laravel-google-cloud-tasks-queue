@@ -5,15 +5,14 @@ declare(strict_types=1);
 namespace Tests;
 
 use Google\Cloud\Tasks\V2\Task;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 use Tests\Support\SimpleJob;
 
 class ConfigHandlerTest extends TestCase
 {
-    /**
-     * @dataProvider handlerDataProvider
-     */
+    #[DataProvider('handlerDataProvider')]
     public function test_it_allows_a_handler_url_to_contain_path(string $handler, string $expectedHandler): void
     {
         CloudTasksApi::fake();
