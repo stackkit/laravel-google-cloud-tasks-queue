@@ -96,6 +96,7 @@ class TimeoutTest extends TestCase
     }
 
     #[Test]
+    #[TestWith(['default'], 'the app changes nothing')]
     #[TestWith(['stopped'], 'the app stops the report')]
     #[TestWith(['ignored'], 'the app does not report fatal errors')]
     #[TestWith(['broken'], 'the report of the app throws')]
@@ -106,7 +107,7 @@ class TimeoutTest extends TestCase
         $job = new JobThatRunsTooLong;
         $job->tries = 1;
         $dispatched = $this->dispatch($job);
-        $this->startServer(['ERROR_REPORTS' => $reports]);
+        $this->startServer(['ERROR_REPORTS' => $reports, 'TIMEOUT_LOG' => $this->shutdownLog]);
 
         // Act
         $response = $this->send($dispatched);
@@ -114,6 +115,7 @@ class TimeoutTest extends TestCase
         // Assert
         $this->assertSame(204, $response->status());
         $this->assertDatabaseCount('failed_jobs', 1);
+        $this->assertStringEqualsFile($this->shutdownLog, 'JobTimedOut');
     }
 
     #[Test]

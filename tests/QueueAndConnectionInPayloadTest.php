@@ -260,7 +260,7 @@ class QueueAndConnectionInPayloadTest extends TestCase
     public function a_payload_from_before_the_fix_without_queue_stays_on_the_queue_it_came_from(string $header): void
     {
         // Arrange
-        Queue::laterOn('high', 10, new FailingJob);
+        Queue::laterOn('high', 10, (new FailingJob)->onQueue('low'));
         $task = $this->lastTask();
 
         // Act

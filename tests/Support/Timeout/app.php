@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\Event;
+use Illuminate\Queue\Events\JobTimedOut;
 use Tests\Support\CustomExceptionHandler;
 use Orchestra\Testbench\Foundation\Application;
 use Illuminate\Contracts\Debug\ExceptionHandler;
@@ -37,6 +39,10 @@ CloudTasksApi::swap(new class extends CloudTasksApiFake
         return true;
     }
 });
+
+if (getenv('TIMEOUT_LOG')) {
+    Event::listen(JobTimedOut::class, fn () => file_put_contents(getenv('TIMEOUT_LOG'), 'JobTimedOut', FILE_APPEND));
+}
 
 match (getenv('ERROR_REPORTS')) {
     'stopped' => $app->make(ExceptionHandler::class)->reportable(fn (Throwable $e) => false),
