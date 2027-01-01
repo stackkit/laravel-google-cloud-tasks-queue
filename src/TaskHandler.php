@@ -11,6 +11,7 @@ use Illuminate\Queue\WorkerOptions;
 use Illuminate\Auth\AuthenticationException;
 use Google\Cloud\Tasks\V2\Client\CloudTasksClient;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Stackkit\LaravelGoogleCloudTasksQueue\Events\TaskIncoming;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
@@ -63,7 +64,7 @@ class TaskHandler
     {
         try {
             event(new TaskIncoming($task));
-        } catch (HttpExceptionInterface|AuthorizationException $e) {
+        } catch (HttpExceptionInterface|HttpResponseException|AuthorizationException $e) {
             // A listener may guard the handler with a gate or an abort, so we let
             // these errors stop the job. Laravel renders an authorization error
             // as a 403, or with the status that its gate response asked for.

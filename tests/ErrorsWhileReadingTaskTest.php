@@ -9,6 +9,7 @@ use RuntimeException;
 use Tests\Support\User;
 use Tests\Support\JobOutput;
 use Tests\Support\SimpleJob;
+use Illuminate\Http\Response;
 use Tests\Support\EncryptedJob;
 use Tests\Support\DispatchedJob;
 use Illuminate\Support\Facades\DB;
@@ -154,11 +155,13 @@ class ErrorsWhileReadingTaskTest extends TestCase
     }
 
     #[Test]
-    public function a_task_incoming_listener_can_still_reject_the_task(): void
+    #[TestWith([403], 'with a status')]
+    #[TestWith([new Response('no', 403)], 'with a response')]
+    public function a_task_incoming_listener_can_still_reject_the_task(int|Response $answer): void
     {
         // Arrange
         $job = $this->dispatch(new SimpleJob);
-        Event::listen(TaskIncoming::class, fn () => abort(403));
+        Event::listen(TaskIncoming::class, fn () => abort($answer));
 
         // Act
         $response = $this->handleTask($job);
