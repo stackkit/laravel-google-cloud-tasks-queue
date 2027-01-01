@@ -170,9 +170,7 @@ class Worker extends LaravelWorker
 
     protected function exitSuccessfully(): void
     {
-        response()->noContent()->send();
-
-        exit(0);
+        register_shutdown_function('register_shutdown_function', fn () => exit(0));
     }
 
     private function onJobTimedOut(CloudTasksJob $job, WorkerOptions $options): void

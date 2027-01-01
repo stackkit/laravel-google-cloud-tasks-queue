@@ -18,6 +18,7 @@ use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Support\JobThatRunsOutOfMemoryRowByRow;
 use Tests\Support\JobThatTimesOutWithASlowListener;
 use Tests\Support\JobThatRunsOutOfMemoryWithABrokenLog;
+use Tests\Support\JobThatTimesOutWithShutdownFunctions;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 use Tests\Support\JobThatTimesOutWithABrokenFailedMethod;
 
@@ -27,18 +28,22 @@ class TimeoutTest extends TestCase
 
     private ?Process $server = null;
 
+    private string $shutdownLog;
+
     #[Override]
     protected function setUp(): void
     {
         parent::setUp();
 
         CloudTasksApi::fake();
+        $this->shutdownLog = (string) tempnam(sys_get_temp_dir(), 'shutdown');
     }
 
     #[Override]
     protected function tearDown(): void
     {
         $this->server?->stop();
+        unlink($this->shutdownLog);
         DB::table('failed_jobs')->delete();
 
         parent::tearDown();
@@ -129,6 +134,40 @@ class TimeoutTest extends TestCase
     }
 
     #[Test]
+    public function shutdown_functions_run_after_a_timeout_over_http(): void
+    {
+        // Arrange
+        $job = $this->dispatch(new JobThatTimesOutWithShutdownFunctions($this->shutdownLog));
+        $this->startServer();
+
+        // Act
+        $response = $this->send($job);
+        $this->waitForServer();
+
+        // Assert
+        $this->assertSame(204, $response->status());
+        $this->assertDatabaseCount('failed_jobs', 1);
+        $this->assertStringEqualsFile($this->shutdownLog, 'flushed flushed last');
+    }
+
+    #[Test]
+    public function shutdown_functions_run_after_a_timeout_in_a_cloud_run_job(): void
+    {
+        // Arrange
+        $this->setConfigValue('cloud_run_job', true);
+        $this->setConfigValue('cloud_run_job_name', 'my-worker-job');
+        $command = $this->command($this->dispatch(new JobThatTimesOutWithShutdownFunctions($this->shutdownLog)));
+
+        // Act
+        $command->run();
+
+        // Assert
+        $this->assertSame(0, $command->getExitCode(), $command->getOutput().$command->getErrorOutput());
+        $this->assertDatabaseCount('failed_jobs', 1);
+        $this->assertStringEqualsFile($this->shutdownLog, 'flushed flushed last');
+    }
+
+    #[Test]
     public function a_job_that_runs_out_of_memory_in_a_transaction_ends_in_failed_jobs(): void
     {
         // Arrange
@@ -159,6 +198,11 @@ class TimeoutTest extends TestCase
 
         $this->server->start();
         $this->server->waitUntil(fn ($type, $output) => str_contains($output, 'started'));
+    }
+
+    private function waitForServer(): void
+    {
+        Http::get('http://127.0.0.1:'.self::PORT);
     }
 
     private function send(DispatchedJob $job): Response

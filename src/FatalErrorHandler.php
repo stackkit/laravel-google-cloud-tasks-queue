@@ -29,15 +29,11 @@ class FatalErrorHandler implements ExceptionHandler
 
     public function report(Throwable $e)
     {
-        if (! $e instanceof FatalError) {
-            $this->handler->report($e);
-
-            return;
-        }
-
         rescue(fn () => $this->handler->report($e), report: false);
 
-        ($this->onFatalError)($e);
+        if ($e instanceof FatalError) {
+            ($this->onFatalError)($e);
+        }
     }
 
     public function shouldReport(Throwable $e)
@@ -47,11 +43,15 @@ class FatalErrorHandler implements ExceptionHandler
 
     public function render($request, Throwable $e)
     {
-        return $this->handler->render($request, $e);
+        return response()->noContent();
     }
 
     public function renderForConsole($output, Throwable $e)
     {
+        if ($e instanceof FatalError) {
+            return;
+        }
+
         $this->handler->renderForConsole($output, $e);
     }
 
