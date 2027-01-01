@@ -15,7 +15,6 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Queue\Events\JobFailed;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Support\SimpleJobWithTimeout;
-use Tests\Support\WorkerThatStaysAlive;
 use Illuminate\Queue\Events\JobTimedOut;
 use Tests\Support\FailingJobWithMaxTries;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -23,7 +22,6 @@ use Tests\Support\FailingJobWithNoMaxTries;
 use Tests\Support\FailingJobWithRetryUntil;
 use Tests\Support\FailingJobWithUnlimitedTries;
 use Tests\Support\JobThatDeletesItselfAndFails;
-use Illuminate\Contracts\Debug\ExceptionHandler;
 use Tests\Support\JobThatTimesOutAndFailsOnTimeout;
 use Illuminate\Queue\Events\JobReleasedAfterException;
 use Tests\Support\FailingJobWithMaxTriesAndRetryUntil;
@@ -410,15 +408,5 @@ class TaskHandlerTest extends TestCase
             JobTimedOut::class,
             fn (JobTimedOut $event) => $event->job->resolveName() === JobThatTimesOut::class
         );
-    }
-
-    private function workerThatStaysAlive(): WorkerThatStaysAlive
-    {
-        return $this->app->instance('cloud-tasks.worker', new WorkerThatStaysAlive(
-            $this->app['queue'],
-            $this->app['events'],
-            $this->app[ExceptionHandler::class],
-            fn () => false,
-        ));
     }
 }

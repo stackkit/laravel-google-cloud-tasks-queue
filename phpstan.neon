@@ -16,3 +16,6 @@ parameters:
         - message: "#WorkerOptions::\\$backoff .* does not accept string#"
           identifier: assign.propertyType
           path: src/QueueWorkerOptions.php
+        - message: "#JobReleasedAfterException constructor invoked with 3 parameters#"
+          identifier: arguments.count
+          path: src/Worker.php
