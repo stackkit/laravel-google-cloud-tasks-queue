@@ -5,10 +5,15 @@ declare(strict_types=1);
 namespace Tests;
 
 use RuntimeException;
+use Illuminate\Process\Pool;
+use Tests\Support\StoreWithoutLocks;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\Attributes\Test;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Process;
+use Illuminate\Queue\Events\QueueResumed;
 use Google\Cloud\Tasks\V2\Queue as CloudQueue;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApiFake;
@@ -137,6 +142,124 @@ class PauseResumeQueueTest extends TestCase
         // Assert
         CloudTasksApi::assertQueuePaused(self::QUEUE);
         CloudTasksApi::assertQueueNotPaused(self::OTHER_QUEUE);
+    }
+
+    #[Test]
+    public function queue_paused_again_during_its_resume_resumes_later(): void
+    {
+        // Arrange
+        $this->pauseAgainDuringFirstResume();
+        Queue::pauseFor('my-cloudtasks-connection', 'barbequeue', 60);
+        $this->travel(61)->seconds();
+        $this->artisan('schedule:run');
+        CloudTasksApi::assertQueuePaused(self::QUEUE);
+        $this->travel(61)->seconds();
+
+        // Act
+        $this->artisan('schedule:run');
+
+        // Assert
+        CloudTasksApi::assertQueueNotPaused(self::QUEUE);
+    }
+
+    #[Test]
+    public function queues_paused_at_the_same_moment_all_resume(): void
+    {
+        // Arrange
+        $queues = ['mail', 'sms', 'push', 'export', 'import', 'search', 'chat', 'sync'];
+        $this->pauseAtTheSameMoment($queues);
+        $this->travel(61)->seconds();
+        $resumed = [];
+        Event::listen(function (QueueResumed $event) use (&$resumed) {
+            $resumed[] = $event->queue;
+        });
+
+        // Act
+        $this->artisan('schedule:run');
+
+        // Assert
+        $this->assertEqualsCanonicalizing($queues, $resumed);
+    }
+
+    #[Test]
+    public function queues_with_equal_numbers_as_names_both_resume(): void
+    {
+        // Arrange
+        Queue::pauseFor('my-cloudtasks-connection', '1', 60);
+        Queue::pauseFor('my-cloudtasks-connection', '01', 60);
+        $this->travel(61)->seconds();
+
+        // Act
+        $this->artisan('schedule:run');
+
+        // Assert
+        CloudTasksApi::assertQueueNotPaused(str_replace('barbequeue', '1', self::QUEUE));
+        CloudTasksApi::assertQueueNotPaused(str_replace('barbequeue', '01', self::QUEUE));
+    }
+
+    #[Test]
+    public function queue_resumes_on_a_cache_store_without_locks(): void
+    {
+        // Arrange
+        $this->useCacheStoreWithoutLocks();
+        Queue::pauseFor('my-cloudtasks-connection', 'barbequeue', 60);
+        $this->travel(61)->seconds();
+
+        // Act
+        $this->artisan('schedule:run');
+
+        // Assert
+        CloudTasksApi::assertQueueNotPaused(self::QUEUE);
+    }
+
+    /**
+     * @param  array<int, string>  $queues
+     */
+    private function pauseAtTheSameMoment(array $queues): void
+    {
+        $startAt = (string) (time() + 3);
+
+        $processes = Process::pool(function (Pool $pool) use ($queues, $startAt) {
+            foreach ($queues as $queue) {
+                $pool->env([
+                    'CACHE_PATH' => config('cache.stores.file.path'),
+                    'START_AT' => $startAt,
+                ])->command([PHP_BINARY, __DIR__.'/Support/pause-for.php', $queue]);
+            }
+        })->start()->wait();
+
+        $this->assertTrue($processes->successful());
+    }
+
+    private function useCacheStoreWithoutLocks(): void
+    {
+        Cache::extend('without-locks', fn () => Cache::repository(new StoreWithoutLocks));
+
+        config([
+            'cache.stores.without-locks' => ['driver' => 'without-locks'],
+            'cache.default' => 'without-locks',
+        ]);
+    }
+
+    private function pauseAgainDuringFirstResume(): void
+    {
+        CloudTasksApi::swap(new class extends CloudTasksApiFake
+        {
+            private bool $pausedAgain = false;
+
+            public function resume(string $queue): CloudQueue
+            {
+                $resumed = parent::resume($queue);
+
+                if (! $this->pausedAgain) {
+                    $this->pausedAgain = true;
+
+                    Queue::pauseFor('my-cloudtasks-connection', 'barbequeue', 60);
+                }
+
+                return $resumed;
+            }
+        });
     }
 
     private function failFirstResume(): void

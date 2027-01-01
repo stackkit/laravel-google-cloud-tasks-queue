@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Stackkit\LaravelGoogleCloudTasksQueue;
 
+use Closure;
 use Throwable;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Contracts\Cache\LockProvider;
 
 class ExpiringPauses
 {
@@ -13,9 +16,11 @@ class ExpiringPauses
 
     public static function add(string $connection, string $queue): void
     {
-        $pauses = [...self::all(), [$connection, $queue]];
+        $pause = [$connection, $queue];
 
-        Cache::forever(self::KEY, array_values(array_unique($pauses, SORT_REGULAR)));
+        self::oneAtATime(function () use ($pause) {
+            self::save([...self::allExcept($pause), $pause]);
+        });
     }
 
     public static function resumeExpired(): void
@@ -51,11 +56,44 @@ class ExpiringPauses
      */
     private static function forget(array $pause): void
     {
-        // We read the list again before we save it, since we forget one
-        // pause at a time and a new pause may have come in meanwhile.
-        $pauses = array_filter(self::all(), fn (array $other) => $other !== $pause);
+        self::oneAtATime(function () use ($pause) {
+            if (Queue::isPaused(...$pause)) {
+                return;
+            }
 
-        Cache::forever(self::KEY, array_values($pauses));
+            self::save(self::allExcept($pause));
+        });
+    }
+
+    private static function oneAtATime(Closure $change): void
+    {
+        if (! Cache::getStore() instanceof LockProvider) {
+            $change();
+
+            return;
+        }
+
+        Cache::lock(self::KEY.':lock', 10)->block(5, $change);
+    }
+
+    /**
+     * @param  array<int, array{string, string}>  $pauses
+     */
+    private static function save(array $pauses): void
+    {
+        Cache::forever(self::KEY, $pauses);
+    }
+
+    /**
+     * @param  array{string, string}  $pause
+     * @return array<int, array{string, string}>
+     */
+    private static function allExcept(array $pause): array
+    {
+        return array_values(array_filter(
+            self::all(),
+            fn (array $other) => $other !== $pause,
+        ));
     }
 
     private static function manager(): object
