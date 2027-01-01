@@ -13,20 +13,26 @@ use Tests\Support\JobOutput;
 use Tests\Support\SimpleJob;
 use Tests\Support\FailingJob;
 use Illuminate\Support\Carbon;
+use Tests\Support\ReadonlyJob;
 use Google\Cloud\Tasks\V2\Task;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Bus;
+use Tests\Support\JobWithTypedQueue;
 use Google\Cloud\Tasks\V2\HttpMethod;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Queue\Events\JobQueued;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Support\JobWithPrivateQueue;
 use Illuminate\Queue\CallQueuedClosure;
 use Tests\Support\SimpleJobWithTimeout;
 use Tests\Support\JobThatWillBeReleased;
 use Illuminate\Queue\Events\JobProcessed;
 use Tests\Support\FailingJobWithMaxTries;
+use Tests\Support\ReadonlyJobOnHighQueue;
 use Illuminate\Queue\Events\JobProcessing;
+use PHPUnit\Framework\Attributes\TestWith;
+use Tests\Support\JobWithoutQueueProperty;
 use Tests\Support\SimpleJobWithDelayProperty;
 use Tests\Support\FailingJobWithMaxExceptions;
 use Tests\Support\FailingJobWithExponentialBackoff;
@@ -755,5 +761,44 @@ class QueueTest extends TestCase
         $row = DB::table('failed_jobs')->latest('id')->first();
         $payload = json_decode($row->payload, true);
         $this->assertSame(0, $payload['internal']['exceptions']);
+    }
+
+    #[Test]
+    #[TestWith([ReadonlyJob::class, 'barbequeue'])]
+    #[TestWith([ReadonlyJobOnHighQueue::class, 'high'])]
+    #[TestWith([JobWithPrivateQueue::class, 'barbequeue'])]
+    public function a_job_that_does_not_let_us_set_its_queue_still_runs(string $job, string $queue): void
+    {
+        // Arrange
+        CloudTasksApi::fake();
+        Event::fake(JobOutput::class);
+
+        // Act
+        $this->dispatch(new $job)->run();
+        Queue::later(10, new $job);
+
+        // Assert
+        Event::assertDispatched(fn (JobOutput $event) => $event->output === class_basename($job).':success');
+        $this->assertCount(2, $this->createdTasks);
+        $this->assertStringContainsString("/queues/$queue/", $this->createdTasks[0]->getName());
+        $this->assertStringContainsString("/queues/$queue/", $this->createdTasks[1]->getName());
+    }
+
+    #[Test]
+    #[TestWith([JobWithTypedQueue::class])]
+    #[TestWith([JobWithoutQueueProperty::class])]
+    public function a_job_knows_the_queue_it_runs_on(string $job): void
+    {
+        // Arrange
+        CloudTasksApi::fake();
+        Event::fake(JobOutput::class);
+        CloudTasksQueue::configureHandlerUrlUsing(static fn (object $job) => 'https://example.com/'.$job->queue);
+
+        // Act
+        $this->dispatch(new $job)->run();
+
+        // Assert
+        Event::assertDispatched(fn (JobOutput $event) => $event->output === class_basename($job).':barbequeue');
+        $this->assertSame('https://example.com/barbequeue', $this->createdTasks[0]->getHttpRequest()->getUrl());
     }
 }

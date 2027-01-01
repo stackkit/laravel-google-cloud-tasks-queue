@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Stackkit\LaravelGoogleCloudTasksQueue;
 
+use Error;
 use Closure;
 use Exception;
 use Throwable;
@@ -134,8 +135,7 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
         }
 
         if (is_object($job) && ! $job instanceof Closure) {
-            /** @var JobBeforeDispatch $job */
-            $job->queue = $queue;
+            $this->setQueueOnJob($job, $queue);
         }
 
         return $this->enqueueUsing(
@@ -453,6 +453,16 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
         }
 
         return (static::$taskHeadersCallback)($payload);
+    }
+
+    private function setQueueOnJob(object $job, string $queue): void
+    {
+        try {
+            // @phpstan-ignore property.notFound
+            $job->queue = $queue;
+        } catch (Error) {
+            return;
+        }
     }
 
     /**
