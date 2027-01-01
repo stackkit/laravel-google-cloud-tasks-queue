@@ -62,7 +62,7 @@ CLOUD_TASKS_LOCATION=europe-west6
 CLOUD_TASKS_QUEUE=barbequeue
 CLOUD_TASKS_SERVICE_EMAIL=my-service-account@appspot.gserviceaccount.com
 # Optional (when using a separate task handler):
-CLOUD_TASKS_SERVICE_HANDLER=
+CLOUD_TASKS_HANDLER=
 ```
 
 If you're using App Engine:
