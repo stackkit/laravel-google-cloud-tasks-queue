@@ -104,7 +104,9 @@ class Worker extends LaravelWorker
 
     private function onFatalError(FatalError $error): ?bool
     {
-        if (! $this->job) {
+        $job = $this->job;
+
+        if (! $job) {
             return null;
         }
 
@@ -113,9 +115,9 @@ class Worker extends LaravelWorker
         $this->rollBackOpenTransactions();
 
         if ($this->isTimeout($error)) {
-            $this->onJobTimedOut($this->job, $this->options);
+            $this->onJobTimedOut($job, $this->options);
         } else {
-            $this->onJobCrashed($this->job, $this->options, $error);
+            $this->onJobCrashed($job, $this->options, $error);
         }
 
         $this->exitSuccessfully();
