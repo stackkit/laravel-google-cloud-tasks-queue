@@ -656,6 +656,30 @@ class CloudRunJobTest extends TestCase
     }
 
     #[Test]
+    public function a_broken_worker_options_callback_keeps_the_payload_file_for_the_retry(): void
+    {
+        // Arrange
+        Event::fake(JobOutput::class);
+        Exceptions::fake();
+        $this->storePayloadsOnDisk();
+        $this->dispatch(new SimpleJob);
+        $file = $this->payloadFiles();
+        CloudTasksQueue::configureWorkerOptionsUsing(fn () => throw new RuntimeException('no options'));
+
+        // Act
+        $broken = $this->exitOfLastTask();
+        $filesForTheRetry = $this->payloadFiles();
+        CloudTasksQueue::forgetWorkerOptionsCallback();
+        $this->runLastTask(retry: 1);
+
+        // Assert
+        $this->assertSame('threw: no options', $broken);
+        $this->assertSame($file, $filesForTheRetry);
+        Exceptions::assertNothingReported();
+        Event::assertDispatchedTimes(JobOutput::class, 1);
+    }
+
+    #[Test]
     public function payload_file_of_a_released_job_is_replaced_by_the_new_one(): void
     {
         // Arrange

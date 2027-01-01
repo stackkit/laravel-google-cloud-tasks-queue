@@ -89,6 +89,8 @@ class WorkCloudRunJob extends Command
         /** @var QueueConfig $config */
         $config = config('queue.connections.'.$connectionName);
 
+        $options = $this->workerOptionsFor($task, $config);
+
         $client = app(CloudTasksClient::class);
         $queue = tap(new CloudTasksQueue($config, $client))->setConnectionName($connectionName);
 
@@ -114,9 +116,7 @@ class WorkCloudRunJob extends Command
         rescue(fn () => $worker->process(
             connectionName: $job->getConnectionName(),
             job: $job,
-            options: CloudTasksQueue::getWorkerOptionsCallback()
-                ? (CloudTasksQueue::getWorkerOptionsCallback())($task)
-                : $this->getWorkerOptions($config)
+            options: $options,
         ));
 
         $this->forgetPayloadFile();
@@ -212,6 +212,20 @@ class WorkCloudRunJob extends Command
     private function cloudRunRetries(): int
     {
         return (int) $this->getEnvValue('CLOUD_RUN_TASK_ATTEMPT');
+    }
+
+    /**
+     * @param  QueueConfig  $config
+     */
+    private function workerOptionsFor(IncomingTask $task, array $config): WorkerOptions
+    {
+        $callback = CloudTasksQueue::getWorkerOptionsCallback();
+
+        if ($callback) {
+            return $callback($task);
+        }
+
+        return $this->getWorkerOptions($config);
     }
 
     /**
