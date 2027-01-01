@@ -111,6 +111,7 @@ class Worker extends LaravelWorker
         }
 
         rescue(fn () => ini_set('memory_limit', '-1'), report: false);
+        set_time_limit(0);
 
         $this->rollBackOpenTransactions();
 
