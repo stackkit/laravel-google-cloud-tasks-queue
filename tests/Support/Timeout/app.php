@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
+use Tests\Support\CustomExceptionHandler;
 use Orchestra\Testbench\Foundation\Application;
+use Illuminate\Contracts\Debug\ExceptionHandler;
+use Symfony\Component\ErrorHandler\Error\FatalError;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApiFake;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksServiceProvider;
@@ -34,5 +37,13 @@ CloudTasksApi::swap(new class extends CloudTasksApiFake
         return true;
     }
 });
+
+match (getenv('ERROR_REPORTS')) {
+    'stopped' => $app->make(ExceptionHandler::class)->reportable(fn (Throwable $e) => false),
+    'ignored' => $app->make(ExceptionHandler::class)->ignore(FatalError::class),
+    'broken' => $app->make(ExceptionHandler::class)->reportable(fn (Throwable $e) => throw new RuntimeException('The report is broken')),
+    'custom' => $app->instance(ExceptionHandler::class, new CustomExceptionHandler),
+    default => null,
+};
 
 return $app;

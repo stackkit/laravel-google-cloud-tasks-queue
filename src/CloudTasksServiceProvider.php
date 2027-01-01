@@ -7,6 +7,7 @@ namespace Stackkit\LaravelGoogleCloudTasksQueue;
 use Illuminate\Routing\Router;
 use Illuminate\Events\Dispatcher;
 use Illuminate\Queue\QueueManager;
+use Illuminate\Container\Container;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Foundation\Application;
 use Illuminate\Queue\Events\JobFailed;
@@ -25,6 +26,7 @@ class CloudTasksServiceProvider extends LaravelServiceProvider
     public function boot(): void
     {
         $this->registerClient();
+        $this->registerFatalErrorHandler();
         $this->registerConnector();
         $this->registerConfig();
         $this->registerRoutes();
@@ -49,6 +51,20 @@ class CloudTasksServiceProvider extends LaravelServiceProvider
         });
 
         $this->app->bind('cloud-tasks-api', CloudTasksApiConcrete::class);
+    }
+
+    private function registerFatalErrorHandler(): void
+    {
+        $this->app->beforeResolving(ExceptionHandler::class, function (string $abstract, array $parameters, Container $app) {
+            if (! app()->resolved('cloud-tasks.worker')) {
+                return;
+            }
+
+            /** @var Worker $worker */
+            $worker = app('cloud-tasks.worker');
+
+            $worker->handleFatalErrorsOf($app);
+        });
     }
 
     private function registerConnector(): void

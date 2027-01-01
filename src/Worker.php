@@ -10,9 +10,12 @@ use function Safe\ini_set;
 use function Safe\set_time_limit;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Container\Container;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Queue\Events\JobTimedOut;
+use Illuminate\Foundation\Exceptions\Handler;
 use Illuminate\Queue\Worker as LaravelWorker;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Symfony\Component\ErrorHandler\Error\FatalError;
 use Illuminate\Foundation\Bootstrap\HandleExceptions;
 
@@ -37,6 +40,8 @@ class Worker extends LaravelWorker
     private WorkerOptions $options;
 
     private bool $listensForFatalErrors = false;
+
+    private bool $handlesFatalErrors = false;
 
     public function process($connectionName, $job, WorkerOptions $options): void
     {
@@ -75,9 +80,52 @@ class Worker extends LaravelWorker
             return;
         }
 
-        $this->exceptions->reportable(fn (FatalError $error) => $this->onFatalError($error));
-
         $this->listensForFatalErrors = true;
+
+        if ($this->exceptions instanceof Handler) {
+            $this->exceptions->reportable(fn (FatalError $error) => $this->onFatalError($error));
+        }
+    }
+
+    /**
+     * @internal
+     */
+    public function handleFatalErrorsOf(Container $app): void
+    {
+        if (! $this->job) {
+            return;
+        }
+
+        if ($this->handlesFatalErrors) {
+            return;
+        }
+
+        if (! $this->phpDied()) {
+            return;
+        }
+
+        $this->handlesFatalErrors = true;
+        $this->liftLimits();
+
+        $app->extend(
+            ExceptionHandler::class,
+            fn (ExceptionHandler $handler) => new FatalErrorHandler($handler, $this->onFatalError(...)),
+        );
+    }
+
+    private function phpDied(): bool
+    {
+        return in_array(
+            error_get_last()['type'] ?? null,
+            [E_ERROR, E_CORE_ERROR, E_COMPILE_ERROR, E_PARSE],
+            true,
+        );
+    }
+
+    private function liftLimits(): void
+    {
+        rescue(fn () => ini_set('memory_limit', '-1'), report: false);
+        set_time_limit(0);
     }
 
     private function reserveMemoryForFatalErrors(): void
@@ -93,8 +141,7 @@ class Worker extends LaravelWorker
             return null;
         }
 
-        rescue(fn () => ini_set('memory_limit', '-1'), report: false);
-        set_time_limit(0);
+        $this->job = null;
 
         $this->rollBackOpenTransactions();
 
