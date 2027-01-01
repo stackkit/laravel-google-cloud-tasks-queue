@@ -31,32 +31,22 @@ Source: comment in `CloudTasksJob::delete()`.
 
 ### 3. Attempts live in the payload
 
-`internal.attempts` in the payload is the count. Sometimes the platform runs a
-task again without being asked to, after a crash or when PHP runs out of
-memory. That run counts as an attempt too.
+`internal.attempts` in the payload is the count. The package counts an
+attempt when it runs the job.
 
-Why: otherwise a job that keeps crashing never reaches its tries. It
-disappears without `failed()` or a row in `failed_jobs`.
+When PHP dies during a job, the package still handles it. The fatal error
+handler in `Worker` raises the memory limit, rolls back open transactions and
+fails or releases the job. The request answers 204 and the command exits 0.
+This covers timeouts, running out of memory and every other PHP fatal error.
 
-Source: PR #226 reads `CLOUD_RUN_TASK_ATTEMPT`. Over HTTP the handler reads
-`X-CloudTasks-TaskRetryCount`, or `X-AppEngine-TaskRetryCount` on App Engine.
+Accepted cost: nothing runs after the whole process or container is killed.
+Cloud Tasks then sends the task again without counting, until the limits of
+the queue itself. The same happens when PHP is not allowed to raise
+`memory_limit` and the handler runs out of memory too.
 
-This is not rule 4. In rule 4 the release fails, but the package still runs.
-It fails the job and answers 200. Here PHP dies before the package can do
-anything.
-
-A crash is handled in one of two ways, on purpose:
-
-- A timeout leaves enough memory to handle the job. The fatal error handler
-  in `Worker` fails or releases it, and the request answers 2xx (PR #228).
-- Out of memory leaves only Laravel's 32 KB reserve, too little for a call to
-  the API. The request answers 500, and the retry count does the counting.
-
-Do not merge the two into one way.
-
-Proof over HTTP, on commit `6ce3174`. A job with `$tries = 3` that runs out
-of memory was sent twice to a real HTTP server. Both runs answered 500, and
-both saw `attempts() = 1`. No row went into `failed_jobs`.
+On a Cloud Run Job the package does count these, with
+`CLOUD_RUN_TASK_ATTEMPT` (PR #226). There a retry means the container of the
+job ended with an error.
 
 ### 4. A failed release fails the job
 
@@ -114,21 +104,25 @@ Source: PR #230, commit `6396730`, `throw_unless` in
 `CloudTasksApiConcrete::exists()`. The maintainer changed it from the 404 on
 `master`.
 
-### 9. Every platform retry counts as an attempt
+### 9. A retry by Cloud Tasks is not an attempt
 
-A retry by Cloud Tasks or Cloud Run counts as an attempt, whatever caused
-it. That includes a retry after an answer the package gave itself before the
-job ran. These answers are the 404 or 500 of rule 8, a 422, and the HTTP or
-auth error of a `TaskIncoming` listener (rule 16).
+The package does not read `X-CloudTasks-TaskRetryCount` or
+`X-AppEngine-TaskRetryCount`. A delivery that fails before the job starts
+does not use up a try.
 
-Why: Laravel counts every delivery, before the job runs (rule 5). The
-`database` driver counts on pop in `DatabaseQueue::markJobAsReserved()`.
-`redis` counts in its pop script, and SQS uses `ApproximateReceiveCount`.
+Why: Google counts every failed delivery, also when the app was down, Cloud
+Run was busy or the exists check failed. A job with one try then failed
+without ever running.
 
-This widens rule 3. Rule 3 counts a crash, and this rule counts every retry.
+`X-CloudTasks-TaskPreviousResponse` does not help. Both 500 and 503 can mean
+a crash and a job that never started. A real container crash on Cloud Run
+gave 503 once and 500 once (2027-01-01). Maintenance mode also gives 503, and
+an app that fails to boot also gives 500.
 
-Source: PR #231, commit `e7c1084`, `TaskHandler::cloudTasksRetries()`. PR
-#226 reads `CLOUD_RUN_TASK_ATTEMPT`.
+Laravel's own drivers count every delivery (rule 5). They only deliver to a
+worker that is running, and Cloud Tasks also delivers to an app that is down.
+
+This replaces the rule that every platform retry counts (PR #237).
 
 ### 10. Rule 1 starts when the worker has the job
 
@@ -140,7 +134,7 @@ The command exits 0. Before that, any status or exit code is allowed:
 - exit 1 without a task name or a readable payload
 
 Why: before the worker has the job, the job has not run, so a platform retry
-cannot run it twice. Rule 9 counts that retry as an attempt.
+cannot run it twice. Such a retry does not use up a try (rule 9).
 
 Source: `TaskHandler::handle()` and `WorkCloudRunJob::handle()` on `master`.
 PR #228 answers 204 after a timeout.

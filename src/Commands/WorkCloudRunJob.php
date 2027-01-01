@@ -14,8 +14,10 @@ use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Queue\Events\JobTimedOut;
+use Illuminate\Queue\Events\JobExceptionOccurred;
 use Stackkit\LaravelGoogleCloudTasksQueue\Worker;
 use Google\Cloud\Tasks\V2\Client\CloudTasksClient;
+use Symfony\Component\ErrorHandler\Error\FatalError;
 use Stackkit\LaravelGoogleCloudTasksQueue\IncomingTask;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksJob;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksQueue;
@@ -104,6 +106,7 @@ class WorkCloudRunJob extends Command
         $worker = app('cloud-tasks.worker');
 
         $this->forgetPayloadFileOnTimeout();
+        $this->forgetPayloadFileOnCrash();
 
         // We manually manage retries by releasing jobs (which pushes a new task back to Cloud Tasks),
         // so we never want to return a failure exit code as that will result in duplicate job attempts
@@ -195,6 +198,15 @@ class WorkCloudRunJob extends Command
     private function forgetPayloadFileOnTimeout(): void
     {
         Event::listen(JobTimedOut::class, fn () => $this->forgetPayloadFile());
+    }
+
+    private function forgetPayloadFileOnCrash(): void
+    {
+        Event::listen(function (JobExceptionOccurred $event) {
+            if ($event->exception instanceof FatalError) {
+                $this->forgetPayloadFile();
+            }
+        });
     }
 
     private function cloudRunRetries(): int

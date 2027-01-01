@@ -50,16 +50,7 @@ class TestCase extends \Orchestra\Testbench\TestCase
     {
         $app['config']->set('database.default', 'testbench');
         $app['config']->set('queue.batching.database', 'testbench');
-        $port = env('DB_DRIVER') === 'mysql' ? 3307 : 5432;
-        $app['config']->set('database.connections.testbench', [
-            'driver' => env('DB_DRIVER', 'mysql'),
-            'host' => env('DB_HOST', 'mysql'),
-            'port' => env('DB_PORT', $port),
-            'database' => 'cloudtasks',
-            'username' => 'cloudtasks',
-            'password' => 'cloudtasks',
-            'prefix' => '',
-        ]);
+        $app['config']->set('database.connections.testbench', require __DIR__.'/Support/database.php');
 
         $app['config']->set('cache.default', 'file');
         $app['config']->set('queue.default', 'my-cloudtasks-connection');

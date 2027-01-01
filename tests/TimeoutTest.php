@@ -5,12 +5,18 @@ declare(strict_types=1);
 namespace Tests;
 
 use Override;
+use Tests\Support\BaseJob;
 use Tests\Support\DispatchedJob;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Tests\Support\JobThatRunsTooLong;
 use PHPUnit\Framework\Attributes\Test;
 use Symfony\Component\Process\Process;
+use Tests\Support\JobThatRunsOutOfMemory;
+use PHPUnit\Framework\Attributes\TestWith;
+use Tests\Support\JobThatTimesOutWithASlowListener;
+use Tests\Support\JobThatRunsOutOfMemoryWithABrokenLog;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 
 class TimeoutTest extends TestCase
@@ -31,32 +37,45 @@ class TimeoutTest extends TestCase
     protected function tearDown(): void
     {
         $this->server?->stop();
+        DB::table('failed_jobs')->delete();
 
         parent::tearDown();
     }
 
+    #[Override]
+    protected function connectionsToTransact(): array
+    {
+        return [];
+    }
+
     #[Test]
-    public function a_timeout_answers_204_over_http(): void
+    #[TestWith([new JobThatRunsTooLong], 'timeout')]
+    #[TestWith([new JobThatTimesOutWithASlowListener], 'timeout with a slow listener')]
+    #[TestWith([new JobThatRunsOutOfMemoryWithABrokenLog], 'out of memory with a broken log')]
+    #[TestWith([new JobThatRunsOutOfMemory], 'out of memory')]
+    public function a_job_that_kills_php_answers_204_over_http(BaseJob $job): void
     {
         // Arrange
-        $job = $this->dispatch(new JobThatRunsTooLong);
+        $dispatched = $this->dispatch($job);
         $this->startServer();
 
         // Act
-        $response = $this->send($job);
+        $response = $this->send($dispatched);
 
         // Assert
         $this->assertSame(204, $response->status());
     }
 
     #[Test]
-    public function a_timeout_exits_the_cloud_run_job_with_0(): void
+    #[TestWith([new JobThatRunsTooLong], 'timeout')]
+    #[TestWith([new JobThatRunsOutOfMemory], 'out of memory')]
+    public function a_job_that_kills_php_exits_the_cloud_run_job_with_0(BaseJob $job): void
     {
         // Arrange
         $this->setConfigValue('cloud_run_job', true);
         $this->setConfigValue('cloud_run_job_name', 'my-worker-job');
-        $job = $this->dispatch(new JobThatRunsTooLong);
-        $command = $this->php('cloud-run-job.php', ['APP_ENV' => 'production', ...$this->envOf($job)]);
+        $dispatched = $this->dispatch($job);
+        $command = $this->php('cloud-run-job.php', ['APP_ENV' => 'production', ...$this->envOf($dispatched)]);
 
         // Act
         $command->run();
@@ -65,9 +84,23 @@ class TimeoutTest extends TestCase
         $this->assertSame(0, $command->getExitCode(), $command->getOutput().$command->getErrorOutput());
     }
 
+    #[Test]
+    public function a_job_that_runs_out_of_memory_in_a_transaction_ends_in_failed_jobs(): void
+    {
+        // Arrange
+        $job = $this->dispatch(new JobThatRunsOutOfMemory);
+        $this->startServer();
+
+        // Act
+        $this->send($job);
+
+        // Assert
+        $this->assertDatabaseCount('failed_jobs', 1);
+    }
+
     private function startServer(): void
     {
-        $this->server = $this->php('server.php', ['APP_ENV' => 'production'], ['-S', '127.0.0.1:'.self::PORT]);
+        $this->server = $this->php('server.php', ['APP_ENV' => 'production'], ['-d', 'variables_order=EGPCS', '-S', '127.0.0.1:'.self::PORT]);
 
         $this->server->start();
         $this->server->waitUntil(fn ($type, $output) => str_contains($output, 'started'));
@@ -86,7 +119,11 @@ class TimeoutTest extends TestCase
      */
     private function php(string $script, array $env, array $options = []): Process
     {
-        return new Process([PHP_BINARY, ...$options, __DIR__.'/Support/Timeout/'.$script], env: $env, timeout: 30);
+        return new Process(
+            [PHP_BINARY, '-d', 'memory_limit=128M', '-d', 'opcache.jit=disable', ...$options, __DIR__.'/Support/Timeout/'.$script],
+            env: $env,
+            timeout: 30,
+        );
     }
 
     /**
