@@ -8,6 +8,9 @@ use Closure;
 use Exception;
 use Throwable;
 use Illuminate\Support\Str;
+
+use function Safe\parse_url;
+
 use Google\Protobuf\Duration;
 
 use function Safe\json_decode;
@@ -19,6 +22,7 @@ use Illuminate\Queue\WorkerOptions;
 use Google\Cloud\Tasks\V2\OidcToken;
 use Google\Cloud\Tasks\V2\HttpMethod;
 use Google\Cloud\Tasks\V2\OAuthToken;
+use Illuminate\Support\Facades\Route;
 use Google\Cloud\Tasks\V2\HttpRequest;
 use Illuminate\Support\Facades\Storage;
 use Google\Cloud\Tasks\V2\AppEngineRouting;
@@ -27,6 +31,7 @@ use Illuminate\Contracts\Encryption\Encrypter;
 use Google\Cloud\Tasks\V2\AppEngineHttpRequest;
 use Google\Cloud\Tasks\V2\Client\CloudTasksClient;
 use Illuminate\Contracts\Queue\Queue as QueueContract;
+use Illuminate\Routing\Exceptions\UrlGenerationException;
 use Stackkit\LaravelGoogleCloudTasksQueue\Events\TaskCreated;
 
 /**
@@ -335,7 +340,25 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
 
     private function appEngineUri(): string
     {
-        return '/'.ltrim(config()->string('cloud-tasks.uri'), '/');
+        return $this->handlerRoutePath()
+            ?? '/'.ltrim(config()->string('cloud-tasks.uri'), '/');
+    }
+
+    private function handlerRoutePath(): ?string
+    {
+        if (! Route::has('cloud-tasks.handle-task')) {
+            return null;
+        }
+
+        try {
+            $url = route('cloud-tasks.handle-task');
+        } catch (UrlGenerationException) {
+            return null;
+        }
+
+        $path = parse_url($url, PHP_URL_PATH);
+
+        return is_string($path) ? $path : '/';
     }
 
     private function withDispatchDeadline(Task $task): Task
