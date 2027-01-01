@@ -293,6 +293,59 @@ class PauseResumeQueueTest extends TestCase
     }
 
     #[Test]
+    public function queue_paused_for_a_while_resumes_after_a_cache_clear(): void
+    {
+        // Arrange
+        Queue::pauseFor('my-cloudtasks-connection', 'barbequeue', 60);
+        Queue::pauseFor('my-other-cloudtasks-connection', 'other-barbequeue', 60);
+        Artisan::call('cache:clear');
+
+        // Act
+        $this->artisan('schedule:run');
+
+        // Assert
+        CloudTasksApi::assertQueueNotPaused(self::QUEUE);
+        CloudTasksApi::assertQueueNotPaused(self::OTHER_QUEUE);
+    }
+
+    #[Test]
+    public function queue_paused_for_good_after_a_while_stays_paused_after_a_cache_clear(): void
+    {
+        // Arrange
+        Queue::pauseFor('my-cloudtasks-connection', 'barbequeue', 60);
+        Queue::pause('my-cloudtasks-connection', 'barbequeue');
+        Artisan::call('cache:clear');
+
+        // Act
+        $this->artisan('schedule:run');
+
+        // Assert
+        CloudTasksApi::assertQueuePaused(self::QUEUE);
+    }
+
+    #[Test]
+    public function queue_stays_paused_when_another_cache_store_is_cleared(): void
+    {
+        // Arrange
+        Queue::pauseFor('my-cloudtasks-connection', 'barbequeue', 60);
+        Artisan::call('cache:clear array');
+
+        // Act
+        $this->artisan('schedule:run');
+
+        // Assert
+        CloudTasksApi::assertQueuePaused(self::QUEUE);
+    }
+
+    #[Test]
+    public function another_cache_store_can_be_cleared_when_the_cache_is_down(): void
+    {
+        $this->useCacheStoreThatIsDown();
+
+        $this->artisan('cache:clear array')->assertSuccessful();
+    }
+
+    #[Test]
     public function failed_resume_is_reported(): void
     {
         // Arrange

@@ -140,7 +140,9 @@ class CloudTasksServiceProvider extends LaravelServiceProvider
                 return;
             }
 
-            if ($event->ttl !== null) {
+            if ($event->ttl === null) {
+                ExpiringPauses::remove([$event->connection, $event->queue]);
+            } else {
                 ExpiringPauses::add($event->connection, $event->queue);
             }
 
@@ -158,6 +160,9 @@ class CloudTasksServiceProvider extends LaravelServiceProvider
 
             ExpiringPauses::forget([$event->connection, $event->queue]);
         });
+
+        $events->listen('cache:clearing', fn () => ExpiringPauses::keepInMemory());
+        $events->listen('cache:cleared', fn () => ExpiringPauses::putBack());
 
         $this->app->booted(function () {
             $this->callAfterResolving(Schedule::class, $this->scheduleResume(...));

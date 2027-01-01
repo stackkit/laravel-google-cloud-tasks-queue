@@ -345,6 +345,8 @@ A job that runs out of PHP memory fails or is released like any other job. When 
 
 `Queue::pause()` and `queue:pause` pause the Cloud Tasks queue itself. `Queue::pauseFor()` resumes it through Laravel's scheduler, within a minute after the time ends, so it needs `schedule:run` to be running.
 
+A `cache:clear` or `optimize:clear` ends a `Queue::pauseFor()` early: the queue resumes at the next scheduler run. If you empty the cache in another way, such as `Cache::flush()` or `FLUSHDB` in Redis, or `cache:clear` fails halfway, a queue paused with `pauseFor()` stays paused until you resume it with `Queue::resume()`.
+
 ### Authentication
 
 If you're not using your master service account (which has all abilities), assign the following roles to your service account to make it working:

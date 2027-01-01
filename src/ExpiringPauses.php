@@ -13,12 +13,27 @@ class ExpiringPauses
 {
     private const KEY = 'cloud-tasks:expiring-pauses';
 
+    /**
+     * @var array<int, array{string, string}>
+     */
+    private static array $kept = [];
+
     public static function add(string $connection, string $queue): void
     {
         $pause = [$connection, $queue];
 
         self::oneAtATime(function () use ($pause) {
             self::save([...self::allExcept($pause), $pause]);
+        });
+    }
+
+    /**
+     * @param  array{string, string}  $pause
+     */
+    public static function remove(array $pause): void
+    {
+        self::oneAtATime(function () use ($pause) {
+            self::save(self::allExcept($pause));
         });
     }
 
@@ -47,7 +62,7 @@ class ExpiringPauses
         // We only want to forget a pause once its queue is resumed at Google, so a
         // failed resume stays in the list and is tried again at the next run. One
         // failing queue must not keep us from resuming the other ones either.
-        foreach (rescue(fn () => self::all(), [], report: false) as $pause) {
+        foreach (self::allOrNone() as $pause) {
             if (! rescue(fn () => self::hasExpired($pause), false, report: false)) {
                 continue;
             }
@@ -62,6 +77,20 @@ class ExpiringPauses
 
             self::forget($pause);
         }
+    }
+
+    public static function keepInMemory(): void
+    {
+        self::$kept = self::allOrNone();
+    }
+
+    public static function putBack(): void
+    {
+        foreach (self::$kept as $pause) {
+            rescue(fn () => self::add(...$pause));
+        }
+
+        self::$kept = [];
     }
 
     private static function oneAtATime(Closure $change): void
@@ -124,6 +153,14 @@ class ExpiringPauses
     private static function manager(): object
     {
         return app('queue');
+    }
+
+    /**
+     * @return array<int, array{string, string}>
+     */
+    private static function allOrNone(): array
+    {
+        return rescue(fn () => self::all(), [], report: false);
     }
 
     /**
