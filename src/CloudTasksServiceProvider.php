@@ -150,9 +150,13 @@ class CloudTasksServiceProvider extends LaravelServiceProvider
         $events->listen(QueueResumed::class, function (QueueResumed $event) {
             $queue = Queue::connection($event->connection);
 
-            if ($queue instanceof CloudTasksQueue) {
-                $queue->resume($event->queue);
+            if (! $queue instanceof CloudTasksQueue) {
+                return;
             }
+
+            $queue->resume($event->queue);
+
+            ExpiringPauses::forget([$event->connection, $event->queue]);
         });
 
         $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {

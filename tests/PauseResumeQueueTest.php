@@ -163,6 +163,83 @@ class PauseResumeQueueTest extends TestCase
     }
 
     #[Test]
+    public function queue_resumed_by_hand_is_not_resumed_again(): void
+    {
+        // Arrange
+        $resumed = 0;
+        Event::listen(function (QueueResumed $event) use (&$resumed) {
+            $resumed++;
+        });
+        Queue::pauseFor('my-cloudtasks-connection', 'barbequeue', 60);
+        Queue::resume('my-cloudtasks-connection', 'barbequeue');
+        CloudTasksApi::pause(self::QUEUE);
+        $this->travel(61)->seconds();
+
+        // Act
+        $this->artisan('schedule:run');
+
+        // Assert
+        $this->assertSame(1, $resumed);
+        CloudTasksApi::assertQueuePaused(self::QUEUE);
+    }
+
+    #[Test]
+    public function queue_resumed_by_hand_while_the_scheduler_resumes_another_is_not_resumed_again(): void
+    {
+        // Arrange
+        $resumed = [];
+        Event::listen(function (QueueResumed $event) use (&$resumed) {
+            $resumed[] = $event->queue;
+
+            if ($event->queue === 'barbequeue') {
+                Queue::resume('my-other-cloudtasks-connection', 'other-barbequeue');
+            }
+        });
+        Queue::pauseFor('my-cloudtasks-connection', 'barbequeue', 60);
+        Queue::pauseFor('my-other-cloudtasks-connection', 'other-barbequeue', 60);
+        $this->travel(61)->seconds();
+
+        // Act
+        $this->artisan('schedule:run');
+
+        // Assert
+        $this->assertSame(['barbequeue', 'other-barbequeue'], $resumed);
+    }
+
+    #[Test]
+    public function queue_whose_resume_by_hand_failed_resumes_at_the_next_run(): void
+    {
+        // Arrange
+        $this->failFirstResume();
+        Queue::pauseFor('my-cloudtasks-connection', 'barbequeue', 60);
+        rescue(fn () => Queue::resume('my-cloudtasks-connection', 'barbequeue'), report: false);
+        CloudTasksApi::assertQueuePaused(self::QUEUE);
+
+        // Act
+        $this->artisan('schedule:run');
+
+        // Assert
+        CloudTasksApi::assertQueueNotPaused(self::QUEUE);
+    }
+
+    #[Test]
+    public function queue_paused_again_during_a_resume_by_hand_resumes_later(): void
+    {
+        // Arrange
+        $this->pauseAgainDuringFirstResume();
+        Queue::pauseFor('my-cloudtasks-connection', 'barbequeue', 60);
+        Queue::resume('my-cloudtasks-connection', 'barbequeue');
+        CloudTasksApi::assertQueuePaused(self::QUEUE);
+        $this->travel(61)->seconds();
+
+        // Act
+        $this->artisan('schedule:run');
+
+        // Assert
+        CloudTasksApi::assertQueueNotPaused(self::QUEUE);
+    }
+
+    #[Test]
     public function queues_paused_at_the_same_moment_all_resume(): void
     {
         // Arrange

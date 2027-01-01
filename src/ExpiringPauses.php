@@ -22,6 +22,20 @@ class ExpiringPauses
         });
     }
 
+    /**
+     * @param  array{string, string}  $pause
+     */
+    public static function forget(array $pause): void
+    {
+        self::oneAtATime(function () use ($pause) {
+            if (self::isPaused($pause)) {
+                return;
+            }
+
+            self::save(self::allExcept($pause));
+        });
+    }
+
     public static function resumeExpired(): void
     {
         $manager = self::manager();
@@ -34,7 +48,7 @@ class ExpiringPauses
         // failed resume stays in the list and is tried again at the next run. One
         // failing queue must not keep us from resuming the other ones either.
         foreach (self::all() as $pause) {
-            if ($manager->isPaused(...$pause)) {
+            if (! self::hasExpired($pause)) {
                 continue;
             }
 
@@ -48,20 +62,6 @@ class ExpiringPauses
 
             self::forget($pause);
         }
-    }
-
-    /**
-     * @param  array{string, string}  $pause
-     */
-    private static function forget(array $pause): void
-    {
-        self::oneAtATime(function () use ($pause) {
-            if (self::isPaused($pause)) {
-                return;
-            }
-
-            self::save(self::allExcept($pause));
-        });
     }
 
     private static function oneAtATime(Closure $change): void
@@ -93,6 +93,18 @@ class ExpiringPauses
             self::all(),
             fn (array $other) => $other !== $pause,
         ));
+    }
+
+    /**
+     * @param  array{string, string}  $pause
+     */
+    private static function hasExpired(array $pause): bool
+    {
+        if (! in_array($pause, self::all(), true)) {
+            return false;
+        }
+
+        return ! self::isPaused($pause);
     }
 
     /**
