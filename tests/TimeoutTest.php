@@ -15,6 +15,7 @@ use PHPUnit\Framework\Attributes\Test;
 use Symfony\Component\Process\Process;
 use Tests\Support\JobThatRunsOutOfMemory;
 use PHPUnit\Framework\Attributes\TestWith;
+use Tests\Support\JobThatRunsOutOfMemoryRowByRow;
 use Tests\Support\JobThatTimesOutWithASlowListener;
 use Tests\Support\JobThatRunsOutOfMemoryWithABrokenLog;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
@@ -55,6 +56,7 @@ class TimeoutTest extends TestCase
     #[TestWith([new JobThatTimesOutWithABrokenFailedMethod], 'timeout with a broken failed method')]
     #[TestWith([new JobThatRunsOutOfMemoryWithABrokenLog], 'out of memory with a broken log')]
     #[TestWith([new JobThatRunsOutOfMemory], 'out of memory')]
+    #[TestWith([new JobThatRunsOutOfMemoryRowByRow], 'out of memory row by row')]
     public function a_job_that_kills_php_answers_204_over_http(BaseJob $job): void
     {
         // Arrange
@@ -71,6 +73,7 @@ class TimeoutTest extends TestCase
     #[Test]
     #[TestWith([new JobThatRunsTooLong], 'timeout')]
     #[TestWith([new JobThatRunsOutOfMemory], 'out of memory')]
+    #[TestWith([new JobThatRunsOutOfMemoryRowByRow], 'out of memory row by row')]
     public function a_job_that_kills_php_exits_the_cloud_run_job_with_0(BaseJob $job): void
     {
         // Arrange

@@ -14,6 +14,7 @@ use Illuminate\Queue\WorkerOptions;
 use Illuminate\Queue\Events\JobTimedOut;
 use Illuminate\Queue\Worker as LaravelWorker;
 use Symfony\Component\ErrorHandler\Error\FatalError;
+use Illuminate\Foundation\Bootstrap\HandleExceptions;
 
 /**
  * Custom worker class to handle specific requirements for Google Cloud Tasks.
@@ -29,6 +30,8 @@ use Symfony\Component\ErrorHandler\Error\FatalError;
  */
 class Worker extends LaravelWorker
 {
+    private const RESERVED_MEMORY_IN_BYTES = 4 * 1024 * 1024;
+
     private ?CloudTasksJob $job = null;
 
     private WorkerOptions $options;
@@ -42,6 +45,7 @@ class Worker extends LaravelWorker
         set_time_limit(max($this->timeoutForJob($job, $options), 0));
 
         $this->listenForFatalErrors();
+        $this->reserveMemoryForFatalErrors();
 
         [$this->job, $this->options] = [$job, $options];
 
@@ -74,6 +78,11 @@ class Worker extends LaravelWorker
         $this->exceptions->reportable(fn (FatalError $error) => $this->onFatalError($error));
 
         $this->listensForFatalErrors = true;
+    }
+
+    private function reserveMemoryForFatalErrors(): void
+    {
+        HandleExceptions::$reservedMemory = str_repeat('x', self::RESERVED_MEMORY_IN_BYTES);
     }
 
     private function onFatalError(FatalError $error): ?bool
