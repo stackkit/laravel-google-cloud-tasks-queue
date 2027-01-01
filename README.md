@@ -169,7 +169,7 @@ CLOUD_TASKS_PAYLOAD_THRESHOLD=30000
 
 When the payload exceeds the threshold, it's stored in the disk and `CLOUD_TASKS_PAYLOAD_PATH` is used instead.
 
-> **Note**: The payloads will not be cleared up automatically, you can define lifecycle rules for the GCS bucket to delete old payloads.
+The command deletes the payload file after the job is done, failed or released. A file stays when the task never runs (deleted, paused or purged queue), when the last Cloud Run retry crashes, or when the delete fails (the command reports the error and still exits 0). Define a lifecycle rule for the GCS bucket to delete old payloads.
 
 #### How It Works
 
@@ -183,7 +183,7 @@ When you dispatch a job with Cloud Run Job target enabled:
 4. The container runs `php artisan cloud-tasks:work-job` which reads the env vars and processes the job
 
 All Laravel queue functionality is retained:
-- Job retries and max attempts
+- Job retries and max attempts (a Cloud Run retry after a crash counts as an attempt, so give the Cloud Run Job at least as many max retries as your jobs have tries)
 - Failed job handling
 - Job timeouts
 - Encrypted jobs
