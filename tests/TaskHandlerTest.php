@@ -9,6 +9,7 @@ use RuntimeException;
 use Tests\Support\JobOutput;
 use Tests\Support\SimpleJob;
 use Tests\Support\FailingJob;
+use Tests\Support\CustomWorker;
 use Tests\Support\EncryptedJob;
 use Tests\Support\DispatchedJob;
 use Tests\Support\JobThatCrashes;
@@ -532,6 +533,24 @@ class TaskHandlerTest extends TestCase
 
         // Assert
         $this->assertTrue($worker->exitedSuccessfully);
+        CloudTasksApi::assertCreatedTaskCount(2);
+    }
+
+    #[Test]
+    public function a_custom_worker_can_override_the_exception_handling_of_laravel()
+    {
+        // Arrange
+        Event::fake(JobOutput::class);
+        $this->useWorker(CustomWorker::class);
+
+        // Act
+        $this->dispatch(new FailingJob)->run();
+
+        // Assert
+        $this->assertSame(
+            ['FailingJob:running', 'CustomWorker:exception', 'CustomWorker:max-exceptions'],
+            Event::dispatched(JobOutput::class)->flatten()->pluck('output')->all(),
+        );
         CloudTasksApi::assertCreatedTaskCount(2);
     }
 }

@@ -52,7 +52,7 @@ class Worker extends LaravelWorker
         }
     }
 
-    protected function handleJobException($connectionName, $job, WorkerOptions $options, Throwable $e): void
+    protected function handleJobException($connectionName, $job, WorkerOptions $options, Throwable $e)
     {
         assert($job instanceof CloudTasksJob);
 
@@ -155,7 +155,7 @@ class Worker extends LaravelWorker
         );
     }
 
-    protected function markJobAsFailedIfWillExceedMaxExceptions($connectionName, $job, Throwable $e): void
+    protected function markJobAsFailedIfWillExceedMaxExceptions($connectionName, $job, Throwable $e)
     {
         assert($job instanceof CloudTasksJob);
 
