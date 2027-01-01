@@ -120,7 +120,7 @@ class TimeoutTest extends TestCase
     private function php(string $script, array $env, array $options = []): Process
     {
         return new Process(
-            [PHP_BINARY, '-d', 'memory_limit=128M', ...$options, __DIR__.'/Support/Timeout/'.$script],
+            [PHP_BINARY, '-d', 'memory_limit=128M', '-d', 'opcache.jit=disable', ...$options, __DIR__.'/Support/Timeout/'.$script],
             env: $env,
             timeout: 30,
         );
