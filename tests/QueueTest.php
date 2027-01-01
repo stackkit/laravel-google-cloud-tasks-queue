@@ -5,14 +5,18 @@ declare(strict_types=1);
 namespace Tests;
 
 use Override;
+use UnitEnum;
 use Tests\Support\User;
 use Tests\Support\UserJob;
 use Illuminate\Support\Str;
 use Tests\Support\NamedJob;
 use Tests\Support\JobOutput;
+use Tests\Support\QueueName;
 use Tests\Support\SimpleJob;
+use Tests\Support\UnitQueue;
 use Tests\Support\FailingJob;
 use Illuminate\Support\Carbon;
+use Tests\Support\QueueNumber;
 use Tests\Support\ReadonlyJob;
 use Google\Cloud\Tasks\V2\Task;
 use Illuminate\Support\Facades\DB;
@@ -41,6 +45,7 @@ use Stackkit\LaravelGoogleCloudTasksQueue\IncomingTask;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksQueue;
 use Stackkit\LaravelGoogleCloudTasksQueue\Events\JobReleased;
+use Stackkit\LaravelGoogleCloudTasksQueue\Events\TaskCreated;
 
 class QueueTest extends TestCase
 {
@@ -800,5 +805,65 @@ class QueueTest extends TestCase
         // Assert
         Event::assertDispatched(fn (JobOutput $event) => $event->output === class_basename($job).':barbequeue');
         $this->assertSame('https://example.com/barbequeue', $this->createdTasks[0]->getHttpRequest()->getUrl());
+    }
+
+    #[Test]
+    #[TestWith([QueueName::High, 'high'])]
+    #[TestWith([QueueNumber::First, '1'])]
+    #[TestWith([UnitQueue::Low, 'Low'])]
+    public function the_queue_can_be_an_enum(UnitEnum $queue, string $name): void
+    {
+        // Arrange
+        CloudTasksApi::fake();
+        $queued = [];
+        Event::listen(JobQueued::class, function (JobQueued $event) use (&$queued) {
+            $queued[] = $event->queue;
+        });
+        $created = [];
+        Event::listen(TaskCreated::class, function (TaskCreated $event) use (&$created) {
+            $created[] = $event->queue;
+        });
+        $job = new SimpleJob;
+        $job->queue = $queue;
+
+        // Act
+        Queue::push(new SimpleJob, '', $queue);
+        Queue::pushOn($queue, new SimpleJob);
+        Queue::later(10, new SimpleJob, '', $queue);
+        Queue::laterOn($queue, 10, new SimpleJob);
+        Queue::bulk([new SimpleJob], '', $queue);
+        Queue::push(clone $job);
+        Queue::later(10, clone $job);
+        dispatch(clone $job);
+        $payload = $this->createdTasks[0]->getHttpRequest()->getBody();
+        Queue::pushRaw($payload, $queue);
+
+        // Assert
+        $this->assertSame(array_fill(0, 8, $name), $queued);
+        $this->assertSame(array_fill(0, 9, $name), $created);
+        foreach ($this->createdTasks as $task) {
+            $payload = json_decode($task->getHttpRequest()->getBody(), true);
+            $this->assertSame($name, $payload['internal']['queue']);
+            $this->assertStringContainsString("/queues/$name/", $task->getName());
+        }
+    }
+
+    #[Test]
+    public function a_job_with_an_enum_queue_fails_on_that_queue(): void
+    {
+        // Arrange
+        CloudTasksApi::fake();
+        $job = new FailingJobWithMaxTries;
+        $job->queue = QueueName::High;
+
+        // Act
+        $this->dispatch($job)
+            ->runAndGetReleasedJob()
+            ->runAndGetReleasedJob()
+            ->run();
+
+        // Assert
+        $this->assertDatabaseCount('failed_jobs', 1);
+        $this->assertDatabaseHas('failed_jobs', ['queue' => 'high']);
     }
 }

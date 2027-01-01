@@ -6,6 +6,7 @@ namespace Stackkit\LaravelGoogleCloudTasksQueue;
 
 use Error;
 use Closure;
+use UnitEnum;
 use Exception;
 use Throwable;
 use Illuminate\Support\Str;
@@ -26,6 +27,9 @@ use Google\Cloud\Tasks\V2\OAuthToken;
 use Illuminate\Support\Facades\Route;
 use Google\Cloud\Tasks\V2\HttpRequest;
 use Illuminate\Support\Facades\Storage;
+
+use function Illuminate\Support\enum_value;
+
 use Google\Cloud\Tasks\V2\AppEngineRouting;
 use Illuminate\Queue\Queue as LaravelQueue;
 use Illuminate\Contracts\Encryption\Encrypter;
@@ -125,11 +129,13 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
      *
      * @param  string|Closure|JobBeforeDispatch  $job
      * @param  mixed  $data
-     * @param  string|null  $queue
+     * @param  UnitEnum|string|null  $queue
      * @return mixed
      */
     public function push($job, $data = '', $queue = null)
     {
+        $queue = $this->queueName($queue);
+
         if (! $queue) {
             $queue = $this->getQueueForJob($job);
         }
@@ -159,7 +165,7 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
      * Push a raw payload onto the queue.
      *
      * @param  string  $payload
-     * @param  string|null  $queue
+     * @param  UnitEnum|string|null  $queue
      * @param  JobOptions  $options
      * @return string
      */
@@ -177,11 +183,13 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
      * @param  \DateTimeInterface|\DateInterval|int  $delay
      * @param  Closure|string|JobBeforeDispatch  $job
      * @param  mixed  $data
-     * @param  string|null  $queue
+     * @param  UnitEnum|string|null  $queue
      * @return mixed
      */
     public function later($delay, $job, $data = '', $queue = null)
     {
+        $queue = $this->queueName($queue);
+
         // Laravel pls fix your typehints
         if (! $queue) {
             $queue = $this->getQueueForJob($job);
@@ -201,7 +209,7 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
     /**
      * Push a job to Cloud Tasks.
      *
-     * @param  string|null  $queue
+     * @param  UnitEnum|string|null  $queue
      * @param  string  $payload
      * @param  \DateTimeInterface|\DateInterval|int  $delay
      * @param  Closure|string|object|null  $job
@@ -209,7 +217,7 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
      */
     protected function pushToCloudTasks($queue, $payload, $delay, mixed $job)
     {
-        $queue = $queue ?: $this->config['queue'];
+        $queue = $this->queueName($queue) ?: $this->config['queue'];
 
         $payload = (array) json_decode($payload, true);
 
@@ -472,12 +480,22 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
     {
         if (is_object($job) && ! $job instanceof Closure) {
             /** @var JobBeforeDispatch $job */
-            if (! empty($job->queue)) {
-                return $job->queue;
+            $queue = $this->queueName($job->queue ?? null);
+
+            if ($queue) {
+                return $queue;
             }
         }
 
         return $this->config['queue'];
+    }
+
+    private function queueName(mixed $queue): string
+    {
+        /** @var string|int|false|null $name */
+        $name = enum_value($queue);
+
+        return (string) $name;
     }
 
     /**
