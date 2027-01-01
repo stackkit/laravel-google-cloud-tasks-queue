@@ -18,6 +18,7 @@ use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Support\JobThatTimesOutWithASlowListener;
 use Tests\Support\JobThatRunsOutOfMemoryWithABrokenLog;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
+use Tests\Support\JobThatTimesOutWithABrokenFailedMethod;
 
 class TimeoutTest extends TestCase
 {
@@ -51,6 +52,7 @@ class TimeoutTest extends TestCase
     #[Test]
     #[TestWith([new JobThatRunsTooLong], 'timeout')]
     #[TestWith([new JobThatTimesOutWithASlowListener], 'timeout with a slow listener')]
+    #[TestWith([new JobThatTimesOutWithABrokenFailedMethod], 'timeout with a broken failed method')]
     #[TestWith([new JobThatRunsOutOfMemoryWithABrokenLog], 'out of memory with a broken log')]
     #[TestWith([new JobThatRunsOutOfMemory], 'out of memory')]
     public function a_job_that_kills_php_answers_204_over_http(BaseJob $job): void

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests;
 
 use Override;
+use RuntimeException;
 use Tests\Support\JobOutput;
 use Tests\Support\SimpleJob;
 use Tests\Support\FailingJob;
@@ -517,5 +518,20 @@ class TaskHandlerTest extends TestCase
             JobTimedOut::class,
             fn (JobTimedOut $event) => $event->job->resolveName() === JobThatTimesOut::class
         );
+    }
+
+    #[Test]
+    public function a_timeout_with_a_broken_listener_still_releases_the_job()
+    {
+        // Arrange
+        $worker = $this->workerThatStaysAlive();
+        Event::listen(JobTimedOut::class, fn () => throw new RuntimeException('The listener is broken'));
+
+        // Act
+        $this->dispatch(new JobThatTimesOut)->run();
+
+        // Assert
+        $this->assertTrue($worker->exitedSuccessfully);
+        CloudTasksApi::assertCreatedTaskCount(2);
     }
 }

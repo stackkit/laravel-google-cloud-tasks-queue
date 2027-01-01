@@ -90,7 +90,7 @@ class Worker extends LaravelWorker
         $this->rollBackOpenTransactions();
 
         if ($this->isTimeout($error)) {
-            $this->onJobTimedOut($job, $this->options);
+            rescue(fn () => $this->onJobTimedOut($job, $this->options));
         } else {
             $this->onJobCrashed($job, $this->options, $error);
         }
@@ -121,25 +121,27 @@ class Worker extends LaravelWorker
 
     private function onJobTimedOut(CloudTasksJob $job, WorkerOptions $options): void
     {
-        $this->markJobAsFailedIfWillExceedMaxAttempts(
-            $job->getConnectionName(), $job, (int) $options->maxTries, $e = $this->timeoutExceededException($job)
-        );
+        try {
+            $this->markJobAsFailedIfWillExceedMaxAttempts(
+                $job->getConnectionName(), $job, (int) $options->maxTries, $e = $this->timeoutExceededException($job)
+            );
 
-        $this->markJobAsFailedIfWillExceedMaxExceptions(
-            $job->getConnectionName(), $job, $e
-        );
+            $this->markJobAsFailedIfWillExceedMaxExceptions(
+                $job->getConnectionName(), $job, $e
+            );
 
-        $this->markJobAsFailedIfItShouldFailOnTimeout(
-            $job->getConnectionName(), $job, $e
-        );
+            $this->markJobAsFailedIfItShouldFailOnTimeout(
+                $job->getConnectionName(), $job, $e
+            );
 
-        $this->events->dispatch(new JobTimedOut(
-            $job->getConnectionName(), $job
-        ));
-
-        if (! $job->isDeleted() && ! $job->isReleased() && ! $job->hasFailed()) {
-            $job->throwWhenReleaseFails(false);
-            $job->release($this->calculateBackoff($job, $options));
+            $this->events->dispatch(new JobTimedOut(
+                $job->getConnectionName(), $job
+            ));
+        } finally {
+            if (! $job->isDeleted() && ! $job->isReleased() && ! $job->hasFailed()) {
+                $job->throwWhenReleaseFails(false);
+                $job->release($this->calculateBackoff($job, $options));
+            }
         }
     }
 
