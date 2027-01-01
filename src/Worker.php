@@ -10,12 +10,10 @@ use function Safe\ini_set;
 use function Safe\set_time_limit;
 
 use Illuminate\Support\Facades\DB;
-use Illuminate\Contracts\Queue\Job;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Queue\Events\JobTimedOut;
 use Illuminate\Queue\Worker as LaravelWorker;
 use Symfony\Component\ErrorHandler\Error\FatalError;
-use Illuminate\Queue\Events\JobReleasedAfterException;
 
 /**
  * Custom worker class to handle specific requirements for Google Cloud Tasks.
@@ -54,41 +52,17 @@ class Worker extends LaravelWorker
         }
     }
 
-    // Laravel announces the release in the same finally block that releases the job.
-    // Our release fails the job instead of throwing when Cloud Tasks refuses it,
-    // so we copy this method to announce only a release that really happened.
-    protected function handleJobException($connectionName, $job, WorkerOptions $options, Throwable $e)
+    protected function handleJobException($connectionName, $job, WorkerOptions $options, Throwable $e): void
     {
+        assert($job instanceof CloudTasksJob);
+
+        $job->throwWhenReleaseFails();
+
         try {
-            if (! $job->hasFailed()) {
-                $this->markJobAsFailedIfWillExceedMaxAttempts($connectionName, $job, (int) $options->maxTries, $e);
-                $this->markJobAsFailedIfWillExceedMaxExceptions($connectionName, $job, $e);
-            }
-
-            $this->raiseExceptionOccurredJobEvent($connectionName, $job, $e);
-        } finally {
-            $this->releaseAfterException($connectionName, $job, $options);
+            parent::handleJobException($connectionName, $job, $options, $e);
+        } catch (CouldNotReleaseJob) {
+            throw $e;
         }
-
-        throw $e;
-    }
-
-    private function releaseAfterException(string $connectionName, Job $job, WorkerOptions $options): void
-    {
-        if ($job->isDeleted() || $job->isReleased() || $job->hasFailed()) {
-            return;
-        }
-
-        $job->release($backoff = $this->calculateBackoff($job, $options));
-
-        // A failed release has failed the job, and Laravel's own drivers would have
-        // thrown before this event. We return early, so listeners only hear that
-        // the job failed and never about a release that did not happen.
-        if ($job->hasFailed()) {
-            return;
-        }
-
-        $this->events->dispatch(new JobReleasedAfterException($connectionName, $job, $backoff));
     }
 
     private function listenForFatalErrors(): void
@@ -164,6 +138,7 @@ class Worker extends LaravelWorker
         ));
 
         if (! $job->isDeleted() && ! $job->isReleased() && ! $job->hasFailed()) {
+            $job->throwWhenReleaseFails(false);
             $job->release($this->calculateBackoff($job, $options));
         }
     }
