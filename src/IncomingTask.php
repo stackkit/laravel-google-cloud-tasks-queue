@@ -96,8 +96,15 @@ class IncomingTask
     public function queue(): string
     {
         return $this->task['internal']['queue']
+            ?? $this->queueFromRequest()
             ?? $this->command()['queue']
             ?? config()->string('queue.connections.'.$this->connection().'.queue');
+    }
+
+    private function queueFromRequest(): ?string
+    {
+        return request()->header('X-CloudTasks-QueueName')
+            ?? request()->header('X-AppEngine-QueueName');
     }
 
     public function shortTaskName(): string
