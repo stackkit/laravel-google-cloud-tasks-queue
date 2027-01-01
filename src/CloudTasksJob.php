@@ -57,6 +57,8 @@ class CloudTasksJob extends LaravelJob implements JobContract
 
     protected $queue;
 
+    private bool $throwsWhenReleaseFails = false;
+
     /**
      * @param  JobShape  $job
      */
@@ -124,12 +126,19 @@ class CloudTasksJob extends LaravelJob implements JobContract
         }
     }
 
+    public function throwWhenReleaseFails(bool $throws = true): void
+    {
+        $this->throwsWhenReleaseFails = $throws;
+    }
+
     private function releaseOnDriver(int $delay): void
     {
         try {
             $this->driver->release($this, $delay);
         } catch (Throwable $e) {
-            $this->fail(CouldNotReleaseJob::because($e));
+            $this->fail($failure = CouldNotReleaseJob::because($e));
+
+            throw_if($this->throwsWhenReleaseFails, $failure);
         }
     }
 }
