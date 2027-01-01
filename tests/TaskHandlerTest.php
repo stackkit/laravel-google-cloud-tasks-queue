@@ -6,6 +6,7 @@ namespace Tests;
 
 use Override;
 use RuntimeException;
+use Tests\Support\BaseJob;
 use Tests\Support\JobOutput;
 use Tests\Support\SimpleJob;
 use Tests\Support\FailingJob;
@@ -380,6 +381,34 @@ class TaskHandlerTest extends TestCase
 
         // Assert
         $this->assertDatabaseCount('failed_jobs', 1);
+    }
+
+    #[Test]
+    #[TestWith([new FailingJobWithMaxTries, 3, 0], 'max tries')]
+    #[TestWith([new FailingJobWithMaxExceptions, 3, 3], 'max exceptions')]
+    #[TestWith([new TimingOutJobWithMaxExceptions, 2, 2], 'timeout')]
+    public function a_listener_sees_the_counts_of_a_failed_job_and_a_retry_starts_at_zero(
+        BaseJob $job,
+        int $attempts,
+        int $exceptions,
+    ): void {
+        // Arrange
+        $this->workerThatStaysAlive();
+        $seen = [];
+        Event::listen(JobFailed::class, function (JobFailed $event) use (&$seen) {
+            $seen[] = [$event->job->attempts(), $event->job->exceptions()];
+        });
+        $dispatched = $this->dispatch($job);
+
+        // Act
+        foreach (range(1, $attempts) as $attempt) {
+            $dispatched = $dispatched->runAndGetReleasedJob();
+        }
+
+        // Assert
+        $failed = json_decode(DB::table('failed_jobs')->sole()->payload, true);
+        $this->assertSame([[$attempts, $exceptions]], $seen);
+        $this->assertSame([0, 0], [$failed['internal']['attempts'], $failed['internal']['exceptions']]);
     }
 
     #[Test]

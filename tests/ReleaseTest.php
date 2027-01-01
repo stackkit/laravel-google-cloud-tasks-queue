@@ -332,7 +332,7 @@ class ReleaseTest extends TestCase
     {
         $failed = new ArrayObject;
 
-        Event::listen(JobFailed::class, fn (JobFailed $event) => $failed->append($event->exception));
+        Event::listen(JobFailed::class, fn (JobFailed $event) => $failed->append($event));
 
         return $failed;
     }
@@ -342,7 +342,8 @@ class ReleaseTest extends TestCase
         $this->assertCount(1, $this->createdTasks);
         $this->assertSame(1, DB::table('failed_jobs')->count());
         $this->assertCount(1, $failed);
-        $this->assertInstanceOf(CouldNotReleaseJob::class, $failed[0]);
-        $this->assertNotNull($failed[0]->getPrevious());
+        $this->assertInstanceOf(CouldNotReleaseJob::class, $failed[0]->exception);
+        $this->assertNotNull($failed[0]->exception->getPrevious());
+        $this->assertSame(1, $failed[0]->job->attempts());
     }
 }

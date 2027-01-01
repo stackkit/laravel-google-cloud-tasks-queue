@@ -91,13 +91,14 @@ class CloudTasksServiceProvider extends LaravelServiceProvider
                 return;
             }
 
-            $event->job->setAttempts(0);
-            $event->job->setExceptions(0);
+            $retryable = clone $event->job;
+            $retryable->setAttempts(0);
+            $retryable->setExceptions(0);
 
             app('queue.failer')->log(
                 $event->job->getConnectionName(),
                 $event->job->getQueue(),
-                $event->job->getRawBody(),
+                $retryable->getRawBody(),
                 $event->exception,
             );
         });
