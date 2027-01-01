@@ -52,6 +52,9 @@ class CloudTasksApiConcrete implements CloudTasksApiContract
         ]));
     }
 
+    /**
+     * @throws ApiException
+     */
     public function exists(string $taskName): bool
     {
         try {
@@ -59,14 +62,10 @@ class CloudTasksApiConcrete implements CloudTasksApiContract
 
             return true;
         } catch (ApiException $e) {
-            if ($e->getStatus() === 'NOT_FOUND') {
-                return false;
-            }
+            throw_unless($e->getStatus() === 'NOT_FOUND', $e);
 
-            report($e);
+            return false;
         }
-
-        return false;
     }
 
     public function pause(string $queue): Queue

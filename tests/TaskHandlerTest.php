@@ -9,15 +9,20 @@ use Tests\Support\JobOutput;
 use Tests\Support\SimpleJob;
 use Tests\Support\FailingJob;
 use Tests\Support\EncryptedJob;
+use Tests\Support\JobThatTimesOut;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Queue\Events\JobFailed;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Support\SimpleJobWithTimeout;
+use Illuminate\Queue\Events\JobTimedOut;
 use Tests\Support\FailingJobWithMaxTries;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Support\FailingJobWithNoMaxTries;
 use Tests\Support\FailingJobWithRetryUntil;
 use Tests\Support\FailingJobWithUnlimitedTries;
+use Tests\Support\JobThatDeletesItselfAndFails;
+use Tests\Support\JobThatTimesOutAndFailsOnTimeout;
 use Illuminate\Queue\Events\JobReleasedAfterException;
 use Tests\Support\FailingJobWithMaxTriesAndRetryUntil;
 use Stackkit\LaravelGoogleCloudTasksQueue\IncomingTask;
@@ -87,6 +92,49 @@ class TaskHandlerTest extends TestCase
         $this->assertDatabaseCount('failed_jobs', 0);
 
         $releasedJob->run();
+        $this->assertDatabaseCount('failed_jobs', 1);
+    }
+
+    #[Test]
+    public function a_cloud_tasks_retry_after_a_crash_counts_as_an_attempt()
+    {
+        // Arrange
+        $dispatched = $this->dispatch(new FailingJob);
+
+        // Act
+        $this->call(
+            method: 'POST',
+            uri: route('cloud-tasks.handle-task'),
+            server: [
+                'HTTP_X_CLOUDTASKS_TASKNAME' => (string) str($dispatched->task->getName())->after('/tasks/'),
+                'HTTP_X_CLOUDTASKS_TASKRETRYCOUNT' => '2',
+            ],
+            content: $dispatched->payload,
+        );
+
+        // Assert
+        $this->assertDatabaseCount('failed_jobs', 1);
+    }
+
+    #[Test]
+    public function an_app_engine_retry_after_a_crash_counts_as_an_attempt()
+    {
+        // Arrange
+        $this->withTaskType('appengine');
+        $dispatched = $this->dispatch(new FailingJob);
+
+        // Act
+        $this->call(
+            method: 'POST',
+            uri: route('cloud-tasks.handle-task'),
+            server: [
+                'HTTP_X_APPENGINE_TASKNAME' => (string) str($dispatched->task->getName())->after('/tasks/'),
+                'HTTP_X_APPENGINE_TASKRETRYCOUNT' => '2',
+            ],
+            content: $dispatched->payload,
+        );
+
+        // Assert
         $this->assertDatabaseCount('failed_jobs', 1);
     }
 
@@ -297,5 +345,68 @@ class TaskHandlerTest extends TestCase
 
         // Assert
         Event::assertDispatched(JobReleasedAfterException::class);
+    }
+
+    #[Test]
+    public function a_job_that_deletes_itself_and_then_fails_is_not_released()
+    {
+        // Arrange
+        Event::fake(JobReleasedAfterException::class);
+
+        // Act
+        $this->dispatch(new JobThatDeletesItselfAndFails)->run();
+
+        // Assert
+        Event::assertNotDispatched(JobReleasedAfterException::class);
+        CloudTasksApi::assertCreatedTaskCount(1);
+    }
+
+    #[Test]
+    public function a_timeout_releases_the_job_and_ends_the_request_successfully()
+    {
+        // Arrange
+        $worker = $this->workerThatStaysAlive();
+
+        // Act
+        $this->dispatch(new JobThatTimesOut)->run();
+
+        // Assert
+        $this->assertTrue($worker->exitedSuccessfully);
+        CloudTasksApi::assertCreatedTaskCount(2);
+    }
+
+    #[Test]
+    public function a_timed_out_job_that_fails_on_timeout_fails_once()
+    {
+        // Arrange
+        Event::fake([JobOutput::class, JobFailed::class]);
+        $this->workerThatStaysAlive();
+
+        // Act
+        $this->dispatch(new JobThatTimesOutAndFailsOnTimeout)->run();
+
+        // Assert
+        Event::assertDispatchedTimes(JobOutput::class, 1);
+        Event::assertDispatchedTimes(JobFailed::class, 1);
+    }
+
+    #[Test]
+    public function a_timeout_is_handled_for_the_job_that_timed_out()
+    {
+        // Arrange
+        Event::fake(JobTimedOut::class);
+        $this->workerThatStaysAlive();
+        $this->dispatch(new SimpleJob)->run();
+        $this->dispatch(new SimpleJob)->run();
+
+        // Act
+        $this->dispatch(new JobThatTimesOut)->run();
+
+        // Assert
+        Event::assertDispatchedTimes(JobTimedOut::class, 1);
+        Event::assertDispatched(
+            JobTimedOut::class,
+            fn (JobTimedOut $event) => $event->job->resolveName() === JobThatTimesOut::class
+        );
     }
 }

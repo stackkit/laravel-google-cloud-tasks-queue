@@ -32,7 +32,9 @@ use Stackkit\LaravelGoogleCloudTasksQueue\Events\JobReleased;
  *      },
  *      internal?: array{
  *          attempts: int,
- *          errored?: bool
+ *          errored?: bool,
+ *          queue?: string,
+ *          connection?: ?string
  *      }
  *  }
  * @phpstan-type JobBeforeDispatch object{
@@ -94,15 +96,10 @@ class CloudTasksJob extends LaravelJob implements JobContract
         $this->job['internal']['attempts'] = $attempts;
     }
 
-    public function delete(): void
-    {
-        // Laravel automatically calls delete() after a job is processed successfully.
-        // However, this is not what we want to happen in Cloud Tasks because Cloud Tasks
-        // will also delete the task upon a 200 OK status, which means a task is deleted twice.
-    }
-
     public function release($delay = 0): void
     {
+        $delay = $this->secondsUntil($delay);
+
         parent::release($delay);
 
         $this->releaseOnDriver($delay);

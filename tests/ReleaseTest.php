@@ -87,6 +87,7 @@ class ReleaseTest extends TestCase
         // Arrange
         Event::fake(JobReleased::class);
         $failed = $this->listenForFailedJobs();
+        $this->workerThatStaysAlive();
         $dispatched = $this->dispatch(new JobThatHitsTheTimeLimit);
         $this->api->failing = true;
 
@@ -103,6 +104,7 @@ class ReleaseTest extends TestCase
     public function a_working_release_after_a_timeout_retries_the_job()
     {
         // Arrange
+        $this->workerThatStaysAlive();
         $dispatched = $this->dispatch(new JobThatHitsTheTimeLimit);
 
         // Act

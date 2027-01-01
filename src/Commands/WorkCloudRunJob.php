@@ -11,12 +11,15 @@ use function Safe\base64_decode;
 
 use Illuminate\Container\Container;
 use Illuminate\Queue\WorkerOptions;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Queue\Events\JobTimedOut;
 use Stackkit\LaravelGoogleCloudTasksQueue\Worker;
 use Google\Cloud\Tasks\V2\Client\CloudTasksClient;
 use Stackkit\LaravelGoogleCloudTasksQueue\IncomingTask;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksJob;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksQueue;
+use Stackkit\LaravelGoogleCloudTasksQueue\QueueWorkerOptions;
 
 /**
  * Artisan command to process Cloud Tasks jobs via Cloud Run Jobs.
@@ -95,10 +98,12 @@ class WorkCloudRunJob extends Command
             queue: $task->queue(),
         );
 
-        $job->setAttempts($job->attempts() + 1);
+        $job->setAttempts($job->attempts() + 1 + $this->cloudRunRetries());
 
         /** @var Worker $worker */
         $worker = app('cloud-tasks.worker');
+
+        $this->forgetPayloadFileOnTimeout();
 
         // We manually manage retries by releasing jobs (which pushes a new task back to Cloud Tasks),
         // so we never want to return a failure exit code as that will result in duplicate job attempts
@@ -110,6 +115,8 @@ class WorkCloudRunJob extends Command
                 ? (CloudTasksQueue::getWorkerOptionsCallback())($task)
                 : $this->getWorkerOptions($config)
         ));
+
+        $this->forgetPayloadFile();
 
         $this->info('Job processed.');
 
@@ -166,12 +173,33 @@ class WorkCloudRunJob extends Command
             return null;
         }
 
-        $payload = Storage::disk($disk)->get($path);
+        return Storage::disk($disk)->get($path);
+    }
 
-        // Clean up the file after reading
-        Storage::disk($disk)->delete($path);
+    private function forgetPayloadFile(): void
+    {
+        $payloadPath = $this->getEnvValue('CLOUD_TASKS_PAYLOAD_PATH');
 
-        return $payload;
+        if ($payloadPath === null) {
+            return;
+        }
+
+        [$disk, $path] = explode(':', $payloadPath, 2);
+
+        // We do not want a failed delete to fail the command once the job ran,
+        // since Cloud Run would then run the job a second time. We report it
+        // and leave the file to the lifecycle rule of the bucket instead.
+        rescue(fn () => Storage::disk($disk)->delete($path));
+    }
+
+    private function forgetPayloadFileOnTimeout(): void
+    {
+        Event::listen(JobTimedOut::class, fn () => $this->forgetPayloadFile());
+    }
+
+    private function cloudRunRetries(): int
+    {
+        return (int) $this->getEnvValue('CLOUD_RUN_TASK_ATTEMPT');
     }
 
     /**
@@ -181,12 +209,6 @@ class WorkCloudRunJob extends Command
      */
     private function getWorkerOptions(array $config): WorkerOptions
     {
-        $options = new WorkerOptions;
-
-        if (isset($config['backoff'])) {
-            $options->backoff = $config['backoff'];
-        }
-
-        return $options;
+        return QueueWorkerOptions::fromConfig($config);
     }
 }

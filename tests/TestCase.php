@@ -7,6 +7,8 @@ namespace Tests;
 use Illuminate\Bus\PendingBatch;
 use Tests\Support\DispatchedJob;
 use Illuminate\Support\Facades\Event;
+use Tests\Support\WorkerThatStaysAlive;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Google\Cloud\Tasks\V2\Client\CloudTasksClient;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Stackkit\LaravelGoogleCloudTasksQueue\Events\TaskCreated;
@@ -133,5 +135,15 @@ class TestCase extends \Orchestra\Testbench\TestCase
                 $this->setConfigValue('service_account_email', 'info@stackkit.io');
                 break;
         }
+    }
+
+    protected function workerThatStaysAlive(): WorkerThatStaysAlive
+    {
+        return $this->app->instance('cloud-tasks.worker', new WorkerThatStaysAlive(
+            $this->app['queue'],
+            $this->app['events'],
+            $this->app[ExceptionHandler::class],
+            fn () => false,
+        ));
     }
 }
