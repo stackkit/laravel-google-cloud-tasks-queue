@@ -6,6 +6,7 @@ namespace Tests;
 
 use RuntimeException;
 use Illuminate\Process\Pool;
+use Tests\Support\StoreThatIsDown;
 use Tests\Support\StoreWithoutLocks;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
@@ -14,6 +15,8 @@ use PHPUnit\Framework\Attributes\Test;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Queue\Events\QueueResumed;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Console\Scheduling\Schedule;
 use Google\Cloud\Tasks\V2\Queue as CloudQueue;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApiFake;
@@ -289,6 +292,56 @@ class PauseResumeQueueTest extends TestCase
         CloudTasksApi::assertQueueNotPaused(self::QUEUE);
     }
 
+    #[Test]
+    public function failed_resume_is_reported(): void
+    {
+        // Arrange
+        Exceptions::fake();
+        $this->failFirstResume();
+        Queue::pauseFor('my-cloudtasks-connection', 'barbequeue', 60);
+        $this->travel(61)->seconds();
+
+        // Act
+        $this->artisan('schedule:run');
+
+        // Assert
+        Exceptions::assertReported(fn (RuntimeException $e) => $e->getMessage() === 'UNAVAILABLE');
+    }
+
+    #[Test]
+    public function schedule_runs_without_errors_when_the_cache_is_down(): void
+    {
+        // Arrange
+        Exceptions::fake();
+        $this->useCacheStoreThatIsDown();
+
+        // Act
+        $this->artisan('schedule:run')->assertSuccessful();
+
+        // Assert
+        Exceptions::assertNothingReported();
+    }
+
+    #[Test]
+    public function app_with_a_cloud_tasks_connection_schedules_the_resume(): void
+    {
+        $this->artisan('schedule:list')
+            ->expectsOutputToContain('Resume Cloud Tasks queues after pauseFor');
+    }
+
+    #[Test]
+    public function app_without_a_cloud_tasks_connection_schedules_nothing(): void
+    {
+        // Arrange
+        config(['queue.connections' => ['sync' => ['driver' => 'sync']]]);
+
+        // Act
+        $schedule = app(Schedule::class);
+
+        // Assert
+        $this->assertCount(0, $schedule->events());
+    }
+
     /**
      * @param  array<int, string>  $queues
      */
@@ -315,6 +368,16 @@ class PauseResumeQueueTest extends TestCase
         config([
             'cache.stores.without-locks' => ['driver' => 'without-locks'],
             'cache.default' => 'without-locks',
+        ]);
+    }
+
+    private function useCacheStoreThatIsDown(): void
+    {
+        Cache::extend('down', fn () => Cache::repository(new StoreThatIsDown));
+
+        config([
+            'cache.stores.down' => ['driver' => 'down'],
+            'cache.default' => 'down',
         ]);
     }
 

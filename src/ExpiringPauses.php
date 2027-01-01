@@ -47,8 +47,8 @@ class ExpiringPauses
         // We only want to forget a pause once its queue is resumed at Google, so a
         // failed resume stays in the list and is tried again at the next run. One
         // failing queue must not keep us from resuming the other ones either.
-        foreach (self::all() as $pause) {
-            if (! self::hasExpired($pause)) {
+        foreach (rescue(fn () => self::all(), [], report: false) as $pause) {
+            if (! rescue(fn () => self::hasExpired($pause), false, report: false)) {
                 continue;
             }
 

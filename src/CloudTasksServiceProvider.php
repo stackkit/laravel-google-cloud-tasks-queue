@@ -159,9 +159,26 @@ class CloudTasksServiceProvider extends LaravelServiceProvider
             ExpiringPauses::forget([$event->connection, $event->queue]);
         });
 
-        $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
-            $schedule->call(fn () => ExpiringPauses::resumeExpired())->everyMinute();
+        $this->app->booted(function () {
+            $this->callAfterResolving(Schedule::class, $this->scheduleResume(...));
         });
+    }
+
+    private function scheduleResume(Schedule $schedule): void
+    {
+        if (! $this->hasCloudTasksConnection()) {
+            return;
+        }
+
+        $schedule->call(fn () => ExpiringPauses::resumeExpired())
+            ->name('Resume Cloud Tasks queues after pauseFor')
+            ->everyMinute();
+    }
+
+    private function hasCloudTasksConnection(): bool
+    {
+        return collect((array) config('queue.connections'))
+            ->contains('driver', 'cloudtasks');
     }
 
     private function registerCommands(): void
