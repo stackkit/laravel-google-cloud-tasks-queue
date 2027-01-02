@@ -4,10 +4,15 @@ declare(strict_types=1);
 
 namespace Stackkit\LaravelGoogleCloudTasksQueue;
 
+use Error;
 use Closure;
+use UnitEnum;
 use Exception;
 use Throwable;
 use Illuminate\Support\Str;
+
+use function Safe\parse_url;
+
 use Google\Protobuf\Duration;
 
 use function Safe\json_decode;
@@ -19,14 +24,19 @@ use Illuminate\Queue\WorkerOptions;
 use Google\Cloud\Tasks\V2\OidcToken;
 use Google\Cloud\Tasks\V2\HttpMethod;
 use Google\Cloud\Tasks\V2\OAuthToken;
+use Illuminate\Support\Facades\Route;
 use Google\Cloud\Tasks\V2\HttpRequest;
 use Illuminate\Support\Facades\Storage;
+
+use function Illuminate\Support\enum_value;
+
 use Google\Cloud\Tasks\V2\AppEngineRouting;
 use Illuminate\Queue\Queue as LaravelQueue;
 use Illuminate\Contracts\Encryption\Encrypter;
 use Google\Cloud\Tasks\V2\AppEngineHttpRequest;
 use Google\Cloud\Tasks\V2\Client\CloudTasksClient;
 use Illuminate\Contracts\Queue\Queue as QueueContract;
+use Illuminate\Routing\Exceptions\UrlGenerationException;
 use Stackkit\LaravelGoogleCloudTasksQueue\Events\TaskCreated;
 
 /**
@@ -119,18 +129,19 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
      *
      * @param  string|Closure|JobBeforeDispatch  $job
      * @param  mixed  $data
-     * @param  string|null  $queue
+     * @param  UnitEnum|string|null  $queue
      * @return mixed
      */
     public function push($job, $data = '', $queue = null)
     {
+        $queue = $this->queueName($queue);
+
         if (! $queue) {
             $queue = $this->getQueueForJob($job);
         }
 
         if (is_object($job) && ! $job instanceof Closure) {
-            /** @var JobBeforeDispatch $job */
-            $job->queue = $queue;
+            $this->setQueueOnJob($job, $queue);
         }
 
         return $this->enqueueUsing(
@@ -154,7 +165,7 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
      * Push a raw payload onto the queue.
      *
      * @param  string  $payload
-     * @param  string|null  $queue
+     * @param  UnitEnum|string|null  $queue
      * @param  JobOptions  $options
      * @return string
      */
@@ -172,11 +183,13 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
      * @param  \DateTimeInterface|\DateInterval|int  $delay
      * @param  Closure|string|JobBeforeDispatch  $job
      * @param  mixed  $data
-     * @param  string|null  $queue
+     * @param  UnitEnum|string|null  $queue
      * @return mixed
      */
     public function later($delay, $job, $data = '', $queue = null)
     {
+        $queue = $this->queueName($queue);
+
         // Laravel pls fix your typehints
         if (! $queue) {
             $queue = $this->getQueueForJob($job);
@@ -196,7 +209,7 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
     /**
      * Push a job to Cloud Tasks.
      *
-     * @param  string|null  $queue
+     * @param  UnitEnum|string|null  $queue
      * @param  string  $payload
      * @param  \DateTimeInterface|\DateInterval|int  $delay
      * @param  Closure|string|object|null  $job
@@ -204,7 +217,7 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
      */
     protected function pushToCloudTasks($queue, $payload, $delay, mixed $job)
     {
-        $queue = $queue ?: $this->config['queue'];
+        $queue = $this->queueName($queue) ?: $this->config['queue'];
 
         $payload = (array) json_decode($payload, true);
 
@@ -335,7 +348,31 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
 
     private function appEngineUri(): string
     {
-        return '/'.ltrim(config()->string('cloud-tasks.uri'), '/');
+        return $this->handlerRoutePath()
+            ?? '/'.ltrim(config()->string('cloud-tasks.uri'), '/');
+    }
+
+    private function handlerRoutePath(): ?string
+    {
+        // An app can have its own route for the handler, or run in a folder such as
+        // example.com/shop. App Engine wants only the path and not the full URL,
+        // so we ask Laravel for the URL of the route and cut the path from it.
+        if (! Route::has('cloud-tasks.handle-task')) {
+            return null;
+        }
+
+        try {
+            $url = route('cloud-tasks.handle-task');
+        } catch (UrlGenerationException) {
+            // A route such as tasks/{tenant} needs a value that we do not have
+            // here, so Laravel cannot build its URL. We give back null, and
+            // then appEngineUri() will use the path from CLOUD_TASKS_URI.
+            return null;
+        }
+
+        $path = parse_url($url, PHP_URL_PATH);
+
+        return is_string($path) ? $path : '/';
     }
 
     private function withDispatchDeadline(Task $task): Task
@@ -385,11 +422,16 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
 
         $handler = rtrim($this->config['handler'], '/');
 
-        if (str_ends_with($handler, '/'.config()->string('cloud-tasks.uri'))) {
+        // CLOUD_TASKS_URI can be handle-task, /handle-task or handle-task/. We cut
+        // the slashes off first, because a URL such as example.com//handle-task
+        // has two slashes in a row, and Laravel answers a 404 for such a URL.
+        $uri = trim(config()->string('cloud-tasks.uri'), '/');
+
+        if (str_ends_with($handler, '/'.$uri)) {
             return $handler;
         }
 
-        return $handler.'/'.config()->string('cloud-tasks.uri');
+        return $handler.'/'.$uri;
     }
 
     /**
@@ -430,6 +472,19 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
         return (static::$taskHeadersCallback)($payload);
     }
 
+    private function setQueueOnJob(object $job, string $queue): void
+    {
+        // PHP does not let us change the queue on a readonly job, or on a job with a
+        // private $queue property. We ignore that error, because the task has its
+        // own copy of the queue name and the handler reads the name from there.
+        try {
+            // @phpstan-ignore property.notFound
+            $job->queue = $queue;
+        } catch (Error) {
+            return;
+        }
+    }
+
     /**
      * @param  Closure|string|JobBeforeDispatch  $job
      */
@@ -437,12 +492,25 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
     {
         if (is_object($job) && ! $job instanceof Closure) {
             /** @var JobBeforeDispatch $job */
-            if (! empty($job->queue)) {
-                return $job->queue;
+            $queue = $this->queueName($job->queue ?? null);
+
+            if ($queue) {
+                return $queue;
             }
         }
 
         return $this->config['queue'];
+    }
+
+    private function queueName(mixed $queue): string
+    {
+        // Laravel allows you to use an enum as the name of a queue, but Google
+        // only takes text. We use the value of the enum, such as 'high' for
+        // Queue::High, or the name of the case if the enum has no values.
+        /** @var string|int|false|null $name */
+        $name = enum_value($queue);
+
+        return (string) $name;
     }
 
     /**

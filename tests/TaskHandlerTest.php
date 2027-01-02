@@ -6,6 +6,7 @@ namespace Tests;
 
 use Override;
 use RuntimeException;
+use Tests\Support\BaseJob;
 use Tests\Support\JobOutput;
 use Tests\Support\SimpleJob;
 use Tests\Support\FailingJob;
@@ -16,6 +17,7 @@ use Tests\Support\JobThatCrashes;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\JobThatTimesOut;
 use Illuminate\Queue\WorkerOptions;
+use Illuminate\Testing\TestResponse;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Queue\Events\JobFailed;
@@ -23,6 +25,7 @@ use PHPUnit\Framework\Attributes\Test;
 use Tests\Support\SimpleJobWithTimeout;
 use Illuminate\Queue\Events\JobTimedOut;
 use Tests\Support\FailingJobWithMaxTries;
+use Illuminate\Support\Facades\Exceptions;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Support\FailingJobWithNoMaxTries;
 use Tests\Support\FailingJobWithRetryUntil;
@@ -179,6 +182,29 @@ class TaskHandlerTest extends TestCase
 
         $releasedJob->run();
         $this->assertDatabaseCount('failed_jobs', 1);
+    }
+
+    #[Test]
+    #[TestWith([new RuntimeException('no options for this queue')], 'it throws')]
+    #[TestWith([null], 'it returns no options')]
+    public function a_broken_worker_options_callback_does_not_lose_the_job(?RuntimeException $error): void
+    {
+        // Arrange
+        Event::fake(JobOutput::class);
+        Exceptions::fake();
+        $job = $this->dispatch(new SimpleJob);
+        CloudTasksQueue::configureWorkerOptionsUsing(fn () => $error ? throw $error : null);
+
+        // Act
+        $broken = $this->handle($job);
+        CloudTasksQueue::forgetWorkerOptionsCallback();
+        $repaired = $this->handle($job);
+
+        // Assert
+        $broken->assertServerError();
+        $repaired->assertOk();
+        Exceptions::assertReportedCount(1);
+        Event::assertDispatchedTimes(JobOutput::class, 1);
     }
 
     #[Test]
@@ -355,6 +381,34 @@ class TaskHandlerTest extends TestCase
 
         // Assert
         $this->assertDatabaseCount('failed_jobs', 1);
+    }
+
+    #[Test]
+    #[TestWith([new FailingJobWithMaxTries, 3, 0], 'max tries')]
+    #[TestWith([new FailingJobWithMaxExceptions, 3, 3], 'max exceptions')]
+    #[TestWith([new TimingOutJobWithMaxExceptions, 2, 2], 'timeout')]
+    public function a_listener_sees_the_counts_of_a_failed_job_and_a_retry_starts_at_zero(
+        BaseJob $job,
+        int $attempts,
+        int $exceptions,
+    ): void {
+        // Arrange
+        $this->workerThatStaysAlive();
+        $seen = [];
+        Event::listen(JobFailed::class, function (JobFailed $event) use (&$seen) {
+            $seen[] = [$event->job->attempts(), $event->job->exceptions()];
+        });
+        $dispatched = $this->dispatch($job);
+
+        // Act
+        foreach (range(1, $attempts) as $attempt) {
+            $dispatched = $dispatched->runAndGetReleasedJob();
+        }
+
+        // Assert
+        $failed = json_decode(DB::table('failed_jobs')->sole()->payload, true);
+        $this->assertSame([[$attempts, $exceptions]], $seen);
+        $this->assertSame([0, 0], [$failed['internal']['attempts'], $failed['internal']['exceptions']]);
     }
 
     #[Test]
@@ -552,5 +606,15 @@ class TaskHandlerTest extends TestCase
             Event::dispatched(JobOutput::class)->flatten()->pluck('output')->all(),
         );
         CloudTasksApi::assertCreatedTaskCount(2);
+    }
+
+    private function handle(DispatchedJob $job): TestResponse
+    {
+        return $this->call(
+            method: 'POST',
+            uri: route('cloud-tasks.handle-task'),
+            server: ['HTTP_X_CLOUDTASKS_TASKNAME' => (string) str($job->task->getName())->after('/tasks/')],
+            content: $job->payload,
+        );
     }
 }

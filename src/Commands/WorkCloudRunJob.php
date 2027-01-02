@@ -12,6 +12,7 @@ use function Safe\base64_decode;
 use Illuminate\Container\Container;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Queue\Events\JobTimedOut;
 use Illuminate\Queue\Events\JobExceptionOccurred;
@@ -89,6 +90,11 @@ class WorkCloudRunJob extends Command
         /** @var QueueConfig $config */
         $config = config('queue.connections.'.$connectionName);
 
+        // The app can set a callback for these options, and that callback can throw. We
+        // call it before the rescue below, so the command fails and Cloud Run starts
+        // it again. Inside that rescue it exits with 0, and the job would be lost.
+        $options = $this->workerOptionsFor($task, $config);
+
         $client = app(CloudTasksClient::class);
         $queue = tap(new CloudTasksQueue($config, $client))->setConnectionName($connectionName);
 
@@ -114,9 +120,7 @@ class WorkCloudRunJob extends Command
         rescue(fn () => $worker->process(
             connectionName: $job->getConnectionName(),
             job: $job,
-            options: CloudTasksQueue::getWorkerOptionsCallback()
-                ? (CloudTasksQueue::getWorkerOptionsCallback())($task)
-                : $this->getWorkerOptions($config)
+            options: $options,
         ));
 
         $this->forgetPayloadFile();
@@ -202,7 +206,10 @@ class WorkCloudRunJob extends Command
 
     private function forgetPayloadFileOnCrash(): void
     {
-        Event::listen(function (JobExceptionOccurred $event) {
+        // Laravel does not fire JobExceptionOccurred when the failed() method of
+        // the job throws. JobFailed still fires in that case, so we listen to
+        // both. Otherwise the payload file would stay on the disk for good.
+        Event::listen(function (JobExceptionOccurred|JobFailed $event) {
             if ($event->exception instanceof FatalError) {
                 $this->forgetPayloadFile();
             }
@@ -212,6 +219,20 @@ class WorkCloudRunJob extends Command
     private function cloudRunRetries(): int
     {
         return (int) $this->getEnvValue('CLOUD_RUN_TASK_ATTEMPT');
+    }
+
+    /**
+     * @param  QueueConfig  $config
+     */
+    private function workerOptionsFor(IncomingTask $task, array $config): WorkerOptions
+    {
+        $callback = CloudTasksQueue::getWorkerOptionsCallback();
+
+        if ($callback) {
+            return $callback($task);
+        }
+
+        return $this->getWorkerOptions($config);
     }
 
     /**

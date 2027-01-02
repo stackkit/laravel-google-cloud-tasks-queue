@@ -62,6 +62,38 @@ class TaskNameTest extends TestCase
     }
 
     #[Test]
+    #[TestWith(['X-CloudTasks-QueueName', 'default?'])]
+    #[TestWith(['X-CloudTasks-QueueName', 'default/tasks/existing-task?'])]
+    #[TestWith(['X-CloudTasks-QueueName', '..'])]
+    #[TestWith(['X-CloudTasks-QueueName', ''])]
+    #[TestWith(['X-AppEngine-QueueName', 'default?'])]
+    #[TestWith(['X-AppEngine-QueueName', 'default/tasks/existing-task?'])]
+    public function it_only_accepts_a_well_formed_queue_name_from_a_header(string $header, string $queue): void
+    {
+        // Act
+        $malformed = $this->handleTask(null, 'existing-task', [$header => $queue]);
+        $unknown = $this->handleTask(null, 'existing-task', [$header => 'other']);
+        $wellFormed = $this->handleTask(null, 'existing-task', [$header => 'default']);
+
+        // Assert
+        $malformed->assertUnprocessable();
+        $unknown->assertNotFound();
+        $wellFormed->assertOk();
+        Event::assertDispatchedTimes(JobOutput::class, 1);
+    }
+
+    #[Test]
+    public function the_queue_in_the_payload_wins_over_the_header(): void
+    {
+        // Act
+        $response = $this->handleTask('default', 'existing-task', ['X-CloudTasks-QueueName' => 'other']);
+
+        // Assert
+        $response->assertOk();
+        $this->assertSame([self::EXISTING_TASK_PATH], $this->requestedPaths);
+    }
+
+    #[Test]
     public function it_does_not_run_a_task_that_google_does_not_know(): void
     {
         // Act
@@ -73,7 +105,7 @@ class TaskNameTest extends TestCase
         Event::assertNotDispatched(JobOutput::class);
     }
 
-    private function handleTask(string $queue, string $task): TestResponse
+    private function handleTask(?string $queue, string $task, array $headers = []): TestResponse
     {
         $job = (new SimpleJob)->onQueue($queue);
 
@@ -90,7 +122,7 @@ class TaskNameTest extends TestCase
         return $this->postJson(
             route('cloud-tasks.handle-task'),
             $payload,
-            ['X-CloudTasks-TaskName' => $task],
+            ['X-CloudTasks-TaskName' => $task, ...$headers],
         );
     }
 

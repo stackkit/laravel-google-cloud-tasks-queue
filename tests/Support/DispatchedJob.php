@@ -7,6 +7,7 @@ namespace Tests\Support;
 use Error;
 use Tests\TestCase;
 use Google\Cloud\Tasks\V2\Task;
+use Illuminate\Testing\TestResponse;
 
 class DispatchedJob
 {
@@ -25,15 +26,25 @@ class DispatchedJob
 
     public function run(): void
     {
+        $this->sendTo(route('cloud-tasks.handle-task'));
+    }
+
+    public function runOnItsOwnUrl(): TestResponse
+    {
+        return $this->sendTo($this->task->getHttpRequest()->getUrl());
+    }
+
+    private function sendTo(string $url): TestResponse
+    {
         $header = match (true) {
             $this->task->hasHttpRequest() => 'HTTP_X_CLOUDTASKS_TASKNAME',
             $this->task->hasAppEngineHttpRequest() => 'HTTP_X_APPENGINE_TASKNAME',
             default => throw new Error('Task does not have a request.'),
         };
 
-        $this->testCase->call(
+        return $this->testCase->call(
             method: 'POST',
-            uri: route('cloud-tasks.handle-task'),
+            uri: $url,
             server: [
                 $header => (string) str($this->task->getName())->after('/tasks/'),
             ],

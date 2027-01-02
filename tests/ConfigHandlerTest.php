@@ -4,10 +4,15 @@ declare(strict_types=1);
 
 namespace Tests;
 
+use Tests\Support\JobOutput;
 use Tests\Support\SimpleJob;
 use Google\Cloud\Tasks\V2\Task;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Route;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Stackkit\LaravelGoogleCloudTasksQueue\TaskHandler;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 
 class ConfigHandlerTest extends TestCase
@@ -53,6 +58,34 @@ class ConfigHandlerTest extends TestCase
         CloudTasksApi::assertTaskCreated(function (Task $task) {
             return $task->getHttpRequest()->getUrl() === 'https://example.com/api/my-custom-route';
         });
+    }
+
+    #[Test]
+    #[TestWith(['https://example.com', 'handle-task', 'https://example.com/handle-task'])]
+    #[TestWith(['https://example.com', '/handle-task', 'https://example.com/handle-task'])]
+    #[TestWith(['https://example.com', 'handle-task/', 'https://example.com/handle-task'])]
+    #[TestWith(['https://example.com', '/internal/tasks/handle/', 'https://example.com/internal/tasks/handle'])]
+    #[TestWith(['https://example.com/handle-task', '/handle-task', 'https://example.com/handle-task'])]
+    #[TestWith(['https://example.com/handle-task/', 'handle-task/', 'https://example.com/handle-task'])]
+    #[TestWith(['https://example.com', '', 'https://example.com/'])]
+    #[TestWith(['https://example.com', '/', 'https://example.com/'])]
+    public function a_task_reaches_the_handler_with_slashes_around_the_uri(string $handler, string $uri, string $url): void
+    {
+        // Arrange
+        CloudTasksApi::fake();
+        Event::fake(JobOutput::class);
+        $this->setConfigValue('handler', $handler);
+        $this->app['config']->set('cloud-tasks.uri', $uri);
+        Route::post($uri, [TaskHandler::class, 'handle']);
+
+        // Act
+        $job = $this->dispatch(new SimpleJob);
+        $response = $job->runOnItsOwnUrl();
+
+        // Assert
+        $response->assertSuccessful();
+        Event::assertDispatched(fn (JobOutput $event) => $event->output === 'SimpleJob:success');
+        $this->assertSame($url, $job->task->getHttpRequest()->getUrl());
     }
 
     public static function handlerDataProvider(): array

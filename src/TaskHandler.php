@@ -44,12 +44,17 @@ class TaskHandler
 
         $this->config = $config;
 
+        // The app can set a callback for these options, and that callback can throw. We
+        // run it before the rescue below, so Google gets a 500 and delivers the task
+        // again. In that rescue we answer 200, and the job would be gone for good.
+        $options = $this->workerOptionsFor($task);
+
         // We want to catch any errors so we have more fine-grained control over
         // how tasks are retried. Cloud Tasks will retry the task if a 5xx status
         // is returned. Because we manually manage retries by releasing jobs,
         // we never want to return a 5xx status as that will result in duplicate
         // job attempts.
-        rescue(fn () => $this->run($task));
+        rescue(fn () => $this->run($task, $options));
     }
 
     private function incomingTask(?string $task): IncomingTask
@@ -97,7 +102,7 @@ class TaskHandler
             && CloudTasksApi::exists($task->fullyQualifiedTaskName());
     }
 
-    private function run(IncomingTask $task): void
+    private function run(IncomingTask $task, WorkerOptions $options): void
     {
         $queue = tap(new CloudTasksQueue($this->config, $this->client))->setConnectionName($task->connection());
 
@@ -117,8 +122,19 @@ class TaskHandler
         $worker->process(
             connectionName: $job->getConnectionName(),
             job: $job,
-            options: CloudTasksQueue::getWorkerOptionsCallback() ? (CloudTasksQueue::getWorkerOptionsCallback())($task) : $this->getWorkerOptions()
+            options: $options,
         );
+    }
+
+    private function workerOptionsFor(IncomingTask $task): WorkerOptions
+    {
+        $callback = CloudTasksQueue::getWorkerOptionsCallback();
+
+        if ($callback) {
+            return $callback($task);
+        }
+
+        return $this->getWorkerOptions();
     }
 
     public function getWorkerOptions(): WorkerOptions

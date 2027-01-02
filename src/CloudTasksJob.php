@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Stackkit\LaravelGoogleCloudTasksQueue;
 
+use UnitEnum;
 use Exception;
 use Throwable;
 
@@ -39,7 +40,7 @@ use Stackkit\LaravelGoogleCloudTasksQueue\Events\JobReleased;
  *      }
  *  }
  * @phpstan-type JobBeforeDispatch object{
- *     queue: ?string
+ *     queue: UnitEnum|string|null
  * }&\stdClass
  */
 class CloudTasksJob extends LaravelJob implements JobContract

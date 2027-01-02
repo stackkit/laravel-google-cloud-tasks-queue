@@ -169,7 +169,7 @@ CLOUD_TASKS_PAYLOAD_THRESHOLD=30000
 
 When the payload exceeds the threshold, it's stored in the disk and `CLOUD_TASKS_PAYLOAD_PATH` is used instead.
 
-The command deletes the payload file after the job is done, failed or released. A file stays when the task never runs (deleted, paused or purged queue), when the last Cloud Run retry crashes, or when the delete fails (the command reports the error and still exits 0). Define a lifecycle rule for the GCS bucket to delete old payloads.
+The command deletes the payload file after the job is done, failed or released. A file stays when the task never runs (deleted, paused or purged queue), when the last Cloud Run retry crashes, when the job calls `exit()` (PHP does not tell the command if the exit code was 0, and Cloud Run needs the file to retry any other code), or when the delete fails (the command reports the error and still exits 0). Define a lifecycle rule for the GCS bucket to delete old payloads.
 
 #### How It Works
 
@@ -344,6 +344,8 @@ You configure the retries of a job in Laravel, with `$tries` and `$backoff`. The
 A job that runs out of PHP memory fails or is released like any other job. When the whole process or container is killed, the package cannot count the attempt, and Cloud Tasks repeats the task until the limits of the queue. To prevent that, keep PHP's `memory_limit` below the memory of your container.
 
 `Queue::pause()` and `queue:pause` pause the Cloud Tasks queue itself. `Queue::pauseFor()` resumes it through Laravel's scheduler, within a minute after the time ends, so it needs `schedule:run` to be running.
+
+A `cache:clear` or `optimize:clear` ends a `Queue::pauseFor()` early: the queue resumes at the next scheduler run. If you empty the cache in another way, such as `Cache::flush()` or `FLUSHDB` in Redis, or `cache:clear` fails halfway, a queue paused with `pauseFor()` stays paused until you resume it with `Queue::resume()`.
 
 ### Authentication
 

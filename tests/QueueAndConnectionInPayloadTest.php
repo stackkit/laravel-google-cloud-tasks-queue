@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\Attributes\Test;
 use Illuminate\Support\Facades\Exceptions;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Support\ListenerOnOtherConnection;
 use Tests\Support\DelayedListenerOnHighQueue;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
@@ -254,6 +255,25 @@ class QueueAndConnectionInPayloadTest extends TestCase
     }
 
     #[Test]
+    #[TestWith(['HTTP_X_CLOUDTASKS_QUEUENAME'])]
+    #[TestWith(['HTTP_X_APPENGINE_QUEUENAME'])]
+    public function a_payload_from_before_the_fix_without_queue_stays_on_the_queue_it_came_from(string $header): void
+    {
+        // Arrange
+        Queue::laterOn('high', 10, (new FailingJob)->onQueue('low'));
+        $task = $this->lastTask();
+
+        // Act
+        $response = $this->handle($task, $this->withoutDestination($this->bodyOf($task)), [$header => 'high']);
+
+        // Assert
+        $response->assertOk();
+        $this->assertRan('FailingJob:running');
+        $this->assertCount(2, $this->createdTasks);
+        $this->assertStringContainsString('/queues/high/', $this->lastTask()->getName());
+    }
+
+    #[Test]
     public function a_handler_without_the_dispatching_connection_runs_on_its_default(): void
     {
         // Arrange
@@ -407,12 +427,15 @@ class QueueAndConnectionInPayloadTest extends TestCase
         return json_encode($payload);
     }
 
-    private function handle(Task $task, ?string $body = null): TestResponse
+    private function handle(Task $task, ?string $body = null, array $headers = []): TestResponse
     {
         return $this->call(
             method: 'POST',
             uri: route('cloud-tasks.handle-task'),
-            server: ['HTTP_X_CLOUDTASKS_TASKNAME' => (string) str($task->getName())->after('/tasks/')],
+            server: [
+                'HTTP_X_CLOUDTASKS_TASKNAME' => (string) str($task->getName())->after('/tasks/'),
+                ...$headers,
+            ],
             content: $body ?? $this->bodyOf($task),
         );
     }
