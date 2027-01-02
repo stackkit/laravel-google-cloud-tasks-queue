@@ -163,6 +163,12 @@ class CloudTasksServiceProvider extends LaravelServiceProvider
             }
 
             $queue->pause($event->queue);
+
+            if (Queue::isPaused($event->connection, $event->queue)) {
+                return;
+            }
+
+            $queue->resume($event->queue);
         });
 
         $events->listen(QueueResumed::class, function (QueueResumed $event) {

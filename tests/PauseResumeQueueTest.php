@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Process;
 use Tests\Support\StoreWithBrokenLocks;
 use Illuminate\Queue\Events\QueueResumed;
 use Illuminate\Support\Facades\Exceptions;
+use PHPUnit\Framework\Attributes\TestWith;
 use Google\Cloud\Tasks\V2\Queue as CloudQueue;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApi;
 use Stackkit\LaravelGoogleCloudTasksQueue\CloudTasksApiFake;
@@ -180,6 +181,24 @@ class PauseResumeQueueTest extends TestCase
 
         // Assert
         CloudTasksApi::assertQueueNotPaused(self::QUEUE);
+    }
+
+    #[Test]
+    #[TestWith([60])]
+    #[TestWith([null])]
+    public function queue_resumed_by_hand_during_its_pause_is_not_paused(?int $seconds): void
+    {
+        // Arrange
+        $this->resumeDuringFirstPause();
+
+        // Act
+        $this->pauseQueue($seconds);
+
+        // Assert
+        CloudTasksApi::assertQueueNotPaused(self::QUEUE);
+
+        $this->pauseQueue($seconds);
+        CloudTasksApi::assertQueuePaused(self::QUEUE);
     }
 
     #[Test]
@@ -527,6 +546,36 @@ class PauseResumeQueueTest extends TestCase
                     $this->pausedForAWhile = true;
 
                     Queue::pauseFor('my-cloudtasks-connection', 'barbequeue', 60);
+                }
+
+                return parent::pause($queue);
+            }
+        });
+    }
+
+    private function pauseQueue(?int $seconds): void
+    {
+        if ($seconds === null) {
+            Queue::pause('my-cloudtasks-connection', 'barbequeue');
+
+            return;
+        }
+
+        Queue::pauseFor('my-cloudtasks-connection', 'barbequeue', $seconds);
+    }
+
+    private function resumeDuringFirstPause(): void
+    {
+        CloudTasksApi::swap(new class extends CloudTasksApiFake
+        {
+            private bool $resumed = false;
+
+            public function pause(string $queue): CloudQueue
+            {
+                if (! $this->resumed) {
+                    $this->resumed = true;
+
+                    Queue::resume('my-cloudtasks-connection', 'barbequeue');
                 }
 
                 return parent::pause($queue);
