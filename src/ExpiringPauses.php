@@ -32,6 +32,9 @@ class ExpiringPauses
      */
     public static function remove(array $pause): void
     {
+        // Most queues are not on the list, and then there is nothing to take off.
+        // We stop before we ask for the cache lock, so you can still pause and
+        // resume these queues when the locks of the cache store do not work.
         if (! self::isListed($pause)) {
             return;
         }
@@ -51,6 +54,9 @@ class ExpiringPauses
         }
 
         self::oneAtATime(function () use ($pause) {
+            // Someone can pause the queue again while Google is busy with the resume. The
+            // list now has the new pause, so we keep it there. Otherwise the scheduler
+            // would not know that it must resume the queue after the new pause ends.
             if (self::isPaused($pause)) {
                 return;
             }
@@ -108,6 +114,9 @@ class ExpiringPauses
 
     public static function putBack(): void
     {
+        // The cache is already empty at this point. When we cannot save one
+        // queue, we report the error and go on with the next one, so one
+        // error does not leave other queues paused at Google for good.
         foreach (self::$kept as $pause) {
             rescue(fn () => self::add(...$pause));
         }
@@ -151,6 +160,9 @@ class ExpiringPauses
      */
     private static function hasExpired(array $pause): bool
     {
+        // Another process can resume a queue while we work through the list, and that
+        // takes it off the list. We look at the list again here for each queue, or
+        // else we would resume the same queue twice and fire QueueResumed twice.
         if (! self::isListed($pause)) {
             return false;
         }
@@ -176,6 +188,9 @@ class ExpiringPauses
      */
     private static function allOrNone(): array
     {
+        // The scheduler asks for this list each minute. If the cache is down, we do
+        // not report that, otherwise the app gets the same error each minute. We
+        // return an empty list, and the next run of the scheduler looks again.
         return rescue(fn () => self::all(), [], report: false);
     }
 

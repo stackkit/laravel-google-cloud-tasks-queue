@@ -92,6 +92,9 @@ class Worker extends LaravelWorker
      */
     public function handleFatalErrorsOf(Container $app): void
     {
+        // Laravel also asks for the exception handler in many normal cases, such
+        // as for a job that throws. We only step in when a job is running and
+        // PHP itself died, because Laravel handles all other errors itself.
         if (! $this->job) {
             return;
         }
@@ -124,6 +127,9 @@ class Worker extends LaravelWorker
 
     private function liftLimits(): void
     {
+        // PHP crashed, often because the job used all its time or memory. We need
+        // more of both to fail or release the job, so we take the limits away.
+        // Otherwise PHP crashes again here, and nobody knows the job failed.
         rescue(fn () => ini_set('memory_limit', '-1'), report: false);
         set_time_limit(0);
     }
@@ -141,6 +147,9 @@ class Worker extends LaravelWorker
             return null;
         }
 
+        // One crash can reach this method twice: from our own FatalErrorHandler and
+        // from the error report of the app. We forget the job the first time, so
+        // the second call does nothing and that job is not released two times.
         $this->job = null;
 
         $this->rollBackOpenTransactions();
@@ -158,6 +167,9 @@ class Worker extends LaravelWorker
 
     private function rollBackOpenTransactions(): void
     {
+        // The crash stopped the job halfway, so its database transaction can be open.
+        // We roll it back. Otherwise the row that we add to failed_jobs is part of
+        // that same transaction, and would be lost with it as soon as PHP exits.
         foreach (DB::getConnections() as $connection) {
             rescue(fn () => $connection->rollBack(0));
         }
@@ -170,12 +182,18 @@ class Worker extends LaravelWorker
 
     protected function exitSuccessfully(): void
     {
+        // After a crash PHP exits with 255, and Cloud Run then runs the job again. We need exit
+        // code 0, but a direct exit() here also skips the shutdown functions of the app that
+        // did not run yet. So we register ours during the shutdown, and it then runs last.
         register_shutdown_function('register_shutdown_function', fn () => exit(0));
     }
 
     private function onJobTimedOut(CloudTasksJob $job, WorkerOptions $options): void
     {
         try {
+            // The failed() method of the job, or a listener of JobFailed, can throw. We report that
+            // error and still fire JobTimedOut, because our cloud-tasks:work-job command deletes
+            // the payload file after it fires, and the app can have a listener for it as well.
             rescue(fn () => $this->failTimedOutJob($job, $options));
 
             $this->events->dispatch(new JobTimedOut(
@@ -206,6 +224,9 @@ class Worker extends LaravelWorker
 
     private function onJobCrashed(CloudTasksJob $job, WorkerOptions $options, FatalError $error): void
     {
+        // handleJobException() throws the crash as its last step. We logged
+        // the crash here, so we only report errors other than the crash,
+        // such as one that comes from the failed() method of that job.
         rescue(fn () => logger()->error($error->getMessage(), ['exception' => $error]), report: false);
 
         rescue(

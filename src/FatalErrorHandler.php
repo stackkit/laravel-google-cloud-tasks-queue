@@ -29,6 +29,9 @@ class FatalErrorHandler implements ExceptionHandler
 
     public function report(Throwable $e)
     {
+        // The error report of the app can throw, or the app can stop it. We ignore the outcome and
+        // always handle the crash ourselves below, because a crashed job still has to be failed
+        // or released. Or else Google sends the job again forever and never counts the tries.
         rescue(fn () => $this->handler->report($e), report: false);
 
         if ($e instanceof FatalError) {
@@ -43,11 +46,17 @@ class FatalErrorHandler implements ExceptionHandler
 
     public function render($request, Throwable $e)
     {
+        // Google sends a task again when it gets an error status. The job is already failed
+        // or released by now, and a released job already has its own new task. We answer
+        // with an empty 204, because with an error Google will run the same job again.
         return response()->noContent();
     }
 
     public function renderForConsole($output, Throwable $e)
     {
+        // We reported this crash, and the job is failed or released. Without
+        // this check, Laravel prints the crash too, and the logs of Cloud
+        // Run show a crashed command for a job that we already handled.
         if ($e instanceof FatalError) {
             return;
         }

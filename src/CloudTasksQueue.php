@@ -354,6 +354,9 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
 
     private function handlerRoutePath(): ?string
     {
+        // An app can have its own route for the handler, or run in a folder such as
+        // example.com/shop. App Engine wants only the path and not the full URL,
+        // so we ask Laravel for the URL of the route and cut the path from it.
         if (! Route::has('cloud-tasks.handle-task')) {
             return null;
         }
@@ -361,6 +364,9 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
         try {
             $url = route('cloud-tasks.handle-task');
         } catch (UrlGenerationException) {
+            // A route such as tasks/{tenant} needs a value that we do not have
+            // here, so Laravel cannot build its URL. We give back null, and
+            // then appEngineUri() will use the path from CLOUD_TASKS_URI.
             return null;
         }
 
@@ -416,6 +422,9 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
 
         $handler = rtrim($this->config['handler'], '/');
 
+        // CLOUD_TASKS_URI can be handle-task, /handle-task or handle-task/. We cut
+        // the slashes off first, because a URL such as example.com//handle-task
+        // has two slashes in a row, and Laravel answers a 404 for such a URL.
         $uri = trim(config()->string('cloud-tasks.uri'), '/');
 
         if (str_ends_with($handler, '/'.$uri)) {
@@ -465,6 +474,9 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
 
     private function setQueueOnJob(object $job, string $queue): void
     {
+        // PHP does not let us change the queue on a readonly job, or on a job with a
+        // private $queue property. We ignore that error, because the task has its
+        // own copy of the queue name and the handler reads the name from there.
         try {
             // @phpstan-ignore property.notFound
             $job->queue = $queue;
@@ -492,6 +504,9 @@ class CloudTasksQueue extends LaravelQueue implements QueueContract
 
     private function queueName(mixed $queue): string
     {
+        // Laravel allows you to use an enum as the name of a queue, but Google
+        // only takes text. We use the value of the enum, such as 'high' for
+        // Queue::High, or the name of the case if the enum has no values.
         /** @var string|int|false|null $name */
         $name = enum_value($queue);
 

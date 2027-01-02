@@ -44,6 +44,9 @@ class TaskHandler
 
         $this->config = $config;
 
+        // The app can set a callback for these options, and that callback can throw. We
+        // run it before the rescue below, so Google gets a 500 and delivers the task
+        // again. In that rescue we answer 200, and the job would be gone for good.
         $options = $this->workerOptionsFor($task);
 
         // We want to catch any errors so we have more fine-grained control over

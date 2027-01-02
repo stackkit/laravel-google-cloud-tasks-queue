@@ -90,6 +90,9 @@ class WorkCloudRunJob extends Command
         /** @var QueueConfig $config */
         $config = config('queue.connections.'.$connectionName);
 
+        // The app can set a callback for these options, and that callback can throw. We
+        // call it before the rescue below, so the command fails and Cloud Run starts
+        // it again. Inside that rescue it exits with 0, and the job would be lost.
         $options = $this->workerOptionsFor($task, $config);
 
         $client = app(CloudTasksClient::class);
@@ -203,6 +206,9 @@ class WorkCloudRunJob extends Command
 
     private function forgetPayloadFileOnCrash(): void
     {
+        // Laravel does not fire JobExceptionOccurred when the failed() method of
+        // the job throws. JobFailed still fires in that case, so we listen to
+        // both. Otherwise the payload file would stay on the disk for good.
         Event::listen(function (JobExceptionOccurred|JobFailed $event) {
             if ($event->exception instanceof FatalError) {
                 $this->forgetPayloadFile();

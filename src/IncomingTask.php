@@ -103,6 +103,9 @@ class IncomingTask
 
     private function queueFromRequest(): ?string
     {
+        // A delayed task from v6.0.2 does not hold the name of its queue in the payload.
+        // Google sends that name in a header, so we read it there. Without it we look
+        // for the task on the default queue, do not find it there and answer a 404.
         return request()->header('X-CloudTasks-QueueName')
             ?? request()->header('X-AppEngine-QueueName');
     }
