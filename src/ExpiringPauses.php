@@ -59,6 +59,20 @@ class ExpiringPauses
         });
     }
 
+    /**
+     * @param  array{string, string}  $pause
+     */
+    public static function isPaused(array $pause): bool
+    {
+        $manager = self::manager();
+
+        if (! method_exists($manager, 'isPaused')) {
+            return false;
+        }
+
+        return $manager->isPaused(...$pause);
+    }
+
     public static function resumeExpired(): void
     {
         $manager = self::manager();
@@ -150,20 +164,6 @@ class ExpiringPauses
     private static function isListed(array $pause): bool
     {
         return in_array($pause, self::all(), true);
-    }
-
-    /**
-     * @param  array{string, string}  $pause
-     */
-    private static function isPaused(array $pause): bool
-    {
-        $manager = self::manager();
-
-        if (! method_exists($manager, 'isPaused')) {
-            return false;
-        }
-
-        return $manager->isPaused(...$pause);
     }
 
     private static function manager(): object
